@@ -1,0 +1,70 @@
+{
+  "Protocol.h": [
+    "PumpController",
+    "Gateway",
+    "RemotePanel"
+  ],
+  "BootProtocol.h": [
+    "PumpController",
+    "Gateway",
+    "RemotePanel",
+    "Bootloader"
+  ],
+  "PumpLogic.h": [
+    "PumpController",
+    "RemotePanel"
+  ],
+  "UpdateBundle.h": [
+    "Gateway",
+    "RemotePanel"
+  ],
+  "ImageCheck.h": [
+    "Gateway",
+    "RemotePanel"
+  ],
+  "AccessConfig.h": [
+    "Gateway",
+    "RemotePanel"
+  ],
+  "NetDiag.h": [
+    "Gateway",
+    "RemotePanel"
+  ],
+  "NetDiagProtocol.h": [
+    "Gateway",
+    "RemotePanel"
+  ],
+  "NetPolicy.h": [
+    "Gateway",
+    "RemotePanel"
+  ],
+  "EthernetConfig.h": [
+    "Gateway",
+    "RemotePanel"
+  ],
+  "TestPolicy.h": [
+    "PumpController",
+    "RemotePanel"
+  ],
+  "FirmwarePage.h": [
+    "Gateway",
+    "RemotePanel"
+  ],
+  "UploadParsing.h": [
+    "Gateway",
+    "RemotePanel"
+  ],
+  "UploadLedger.h": [
+    "Gateway",
+    "RemotePanel"
+  ],
+  "OtaReply.h": [
+    "Gateway",
+    "RemotePanel"
+  ],
+  "VersionInfo.h": [
+    "PumpController",
+    "Gateway",
+    "RemotePanel"
+  ]
+}

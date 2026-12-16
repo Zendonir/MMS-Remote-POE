@@ -1,0 +1,66 @@
+# Anschlussplan v0.11 – Bedienbox mit zwei EC11-Endlosdrehgebern
+
+## Waveshare ESP32-P4-POE-ETH (ohne WiFi6), Rev 1.1
+
+| Funktion | GPIO | Header-Pin |
+|---|---:|---:|
+| FLOW A | 16 | 6 |
+| FLOW B | 18 | 4 |
+| SPIT A | 17 | 5 |
+| SPIT B | 19 | 2 |
+| FLOW Drucktaster | 20 | 35 |
+| SPIT Drucktaster | 21 | 34 |
+| OLED SDA | 7 | 17 |
+| OLED SCL | 8 | 16 |
+| OLED VDD / Pull-ups | 3V3 | 36 |
+| GND | GND | 3, 8, 13, 18, 23, 28, 33, 38 |
+| FAST PUMP | 14 | 9 |
+| AIR ONLY | 15 | 7 |
+| COOLANT MANUAL | 6 | 10 |
+
+P4 Rev 1.1 Pinbelegung: https://chiptron.eu/pinouts/waveshare-esp32-p4-eth-pinout/ und https://docs.waveshare.com/ESP32-P4-ETH . Pin 1 und Boardrevision prüfen. Kein WiFi6-Modell (andere interne Belegung). Original-PoE-Modul und geeigneter PoE-Switch; USB/PoE beim Flashen nicht parallel ohne geprüften Herstellerpfad.
+
+## WT32-ETH01 (Original, nicht EVO)
+
+| Funktion | GPIO / Beschriftung |
+|---|---|
+| FLOW A | IO36 |
+| FLOW B | IO35 |
+| SPIT A | IO39 |
+| SPIT B | IO15 |
+| OLED SDA | IO32 / CFG |
+| OLED SCL | IO33 / 485_EN |
+| OLED VDD / Pull-ups | 3V3 |
+| FAST PUMP | IO14 |
+| AIR ONLY | IO4 |
+| COOLANT MANUAL | IO17 / TXD (nicht TXD0) |
+
+WT32: IO35/36/39 ohne interne Pull-ups, deshalb externe Pull-ups zwingend. GPIO15 ist Strapping-Pin; Low beim Reset unterdrückt ROM-Bootmeldungen. Alle Encoderstellungen beim Neustart prüfen. Falls GPIO17 LED belastet, Ruhepegel prüfen. WT32 benötigt separate 5-V-Versorgung bzw. passenden PoE-Splitter. Quellen: https://wiki.wireless-tag.com/docs/en/WT32-ETH01/board_features.html ; https://docs.espressif.com/projects/esptool/en/latest/esp32/advanced-topics/boot-mode-selection.html
+
+## Jeder passive EC11: drei Kontakte, vier externe Widerstände insgesamt
+
+```
+              3V3                    3V3
+               |                      |
+             4,7k                   4,7k
+               |                      |
+GPIO A --------+---- A     B ---------+-------- GPIO B
+                     \   /
+                       C
+                       |
+                      GND
+```
+
+A und B sind die zwei Quadraturkontakte, C ist der gemeinsame Kontakt (Datenblatt / Durchgang prüfen; bei nackten EC11 oft Mitte). P4: Je ein Tasterkontakt nach GND, der andere an GPIO20 (FLOW) bzw. GPIO21 (SPIT). Druck schaltet zwischen Schrittweite 1 und konfigurierter Schrittweite um; * im Display zeigt Feinmodus. WT32: Tasterkontakte unbenutzt. Kein 5 V an Signale. Vier Pull-ups à 4,7 kΩ an 3,3 V; kurze Leitungen, gemeinsame Masse. Bei einem Modul mit integrierten Pull-ups sicherstellen, dass diese nur nach 3,3 V gehen. Kein 100-nF-Kondensator pauschal nötig; Entprellung durch Graycode-Auswertung; bei Störungen Leitungsführung überprüfen. Optional kleine Filterkondensatoren erst nach Signalprüfung. Wenn Drehung falsch herum: A/B tauschen oder in Einstellungen invertieren.
+
+FAST / MANUAL Schließer, AIR rastender Schließer, je GPIO nach GND. Interner Pull-up. OLED SH1106 I2C Adresse 0x3C, 128x64, 3,3 V.
+
+## Gateway unverändert
+
+WT32 Gateway, separate stabile 5-V-Versorgung. PUMP-I2C: 5V an HV, 3V3 WT32 an LV, GND gemeinsam, SDA HV1/LV1 zu GPIO32, SCL HV2/LV2 zu GPIO33. Kein 5V direkt an ESP32. Keine IO14-GND-Brücke nötig. Pumpenlasten bei Erstprüfung getrennt lassen.
+
+## PUMP Board AVR (bisherige rekonstruierte Belegung, vor Lastanschluss prüfen)
+
+D2 DIR low, D3 STEP, D4 EN low, D5 AIR Eingang low, D6 COOLANT Eingang low, D7 FAST Eingang low, D8 Luftrelais high, D9 Flüssigkeitsrelais high, D12 LED high. SDA/SCL A4/A5. Pinmapping ist aus der Originalfirmware rekonstruiert, keine elektrische Abnahme. Eingangssignale über vorhandene Originalschaltung führen; keine Fremdspannung direkt an den AVR.
+
+Die Flankenanzahl pro Rastschritt ist in `RemotePanel/BoardProfile.h` unabhängig je Encoder einstellbar (2 oder 4, Standard 4). Kein Potentiometer mehr und keine analoge Stellungsauswertung.

@@ -1,0 +1,16 @@
+#include "../PumpController/PumpLogic.h"
+#include <assert.h>
+#include <iostream>
+using namespace proto;
+unsigned tests=0;
+#define CHECK(x) do{++tests;assert(x);}while(0)
+Frame cmd(uint16_t s,uint16_t flow=1000,uint16_t spit=0,uint8_t f=0,uint32_t session=123){return {CMD,session,s,flow,spit,f,0,0};}
+int main(){
+ uint8_t b[SIZE];Frame f=cmd(65535,999,126,3),out{};encode(f,b);CHECK(decode(b,out));CHECK(validCmd(out));CHECK(out.seq==65535&&out.v1==999&&out.v2==126&&out.flags==3&&out.session==123);for(unsigned i=0;i<SIZE;i++){b[i]^=1;CHECK(!decode(b,out));b[i]^=1;}CHECK(newer(0,65535));CHECK(!newer(65535,0));CHECK(!newer(1,1));CHECK(!validCmd(cmd(1,1001)));CHECK(pump::spitMs(125)==0);CHECK(pump::spitMs(126)==1008);CHECK(pump::spitMs(1000)==8000);CHECK(pump::flow10(0)==0);CHECK(pump::flow10(1000)>=2490&&pump::flow10(1000)<=2500);CHECK(pump::flowHz(2500)==4000);for(unsigned p=1;p<=1000;p++)CHECK(pump::flow10(p)>=pump::flow10(p-1));
+ pump::Control c;auto r=c.step(0,true,false,false);CHECK(r.state==FAULT&&!r.air&&!r.hz);CHECK(c.accept(cmd(1),5));r=c.step(5,true,false,false);CHECK(!r.hz&&!c.autoReady);r=c.step(6,false,false,false);CHECK(c.autoReady&&c.manualReady);r=c.step(7,true,false,false);CHECK(r.state==NORMAL&&r.air&&r.liquid&&r.hz>=3984);CHECK(c.accept(cmd(2,1000,0,FAST),50));r=c.step(50,true,false,false);CHECK(r.state==FAST_PUMP&&r.air&&r.hz==6250);CHECK(c.accept(cmd(3),100));r=c.step(100,true,false,false);CHECK(r.state==NORMAL);CHECK(!c.accept(cmd(3),101));r=c.step(450,true,false,false);CHECK(r.state==FAULT&&!r.hz&&!r.air);CHECK(c.accept(cmd(4),451));r=c.step(451,true,false,false);CHECK(!r.hz&&!c.autoReady);r=c.step(452,false,false,false);CHECK(c.autoReady);r=c.step(453,true,false,false);CHECK(r.state==NORMAL);
+ pump::Control s;CHECK(s.accept(cmd(1,1000,126),0));s.step(0,false,false,false);r=s.step(10,true,false,false);CHECK(r.state==PREAIR&&r.air&&!r.liquid);r=s.step(39,true,false,false);CHECK(r.state==PREAIR);r=s.step(40,true,false,false);CHECK(r.state==SPIT&&r.hz==6250&&r.remaining==1008);for(int t=100;t<=1000;t+=100){CHECK(s.accept(cmd(1+t/100,1000,126),t));r=s.step(t,true,false,false);CHECK(r.state==SPIT);}r=s.step(1048,true,false,false);CHECK(r.state==NORMAL);r=s.step(1049,false,false,false);CHECK(r.state==IDLE&&!r.hz&&!r.air);
+ CHECK(s.accept(cmd(12,1000,126),1050));r=s.step(1051,true,false,false);CHECK(r.state==PREAIR);r=s.step(1081,true,false,false);CHECK(r.state==SPIT);r=s.step(1082,false,false,false);CHECK(!r.hz&&!r.air);
+ pump::Control m;CHECK(m.accept(cmd(1,1000,0,FAST),0));r=m.step(0,false,false,false);CHECK(!r.hz&&!m.manualReady);CHECK(m.accept(cmd(2),50));m.step(50,false,false,false);CHECK(m.manualReady);CHECK(m.accept(cmd(3,1000,0,FAST|AIR),100));r=m.step(100,false,false,false);CHECK(r.hz==6250&&r.air);CHECK(m.accept(cmd(1,1000,0,FAST,456),101));r=m.step(101,false,false,false);CHECK(!r.hz&&!m.manualReady);CHECK(m.accept(cmd(2,0,0,AIR,456),150));r=m.step(150,false,false,false);CHECK(!r.air);CHECK(m.accept(cmd(3,0,0,0,456),200));m.step(200,false,false,false);CHECK(m.accept(cmd(4,0,0,AIR,456),250));r=m.step(250,false,false,false);CHECK(r.air&&!r.hz);r=m.step(600,false,false,false);CHECK(r.state==FAULT&&!r.air);
+ pump::Control wrap;CHECK(wrap.accept(cmd(1),0xffffff00u));CHECK(wrap.live(0x20));CHECK(!wrap.live(0x100));
+ std::cout<<tests<<" checks passed\n";
+}

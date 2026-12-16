@@ -1,0 +1,12 @@
+#include "../RemotePanel/EncoderLogic.h"
+#include <cassert>
+#include <iostream>
+using namespace panel;
+int main(){unsigned checks=0;
+#define CHECK(x) do{++checks;assert(x);}while(0)
+ for(unsigned start=0;start<4;start++){const uint8_t cw[]={0,1,3,2};Encoder e;e.begin(cw[start]);int n=0;for(int j=1;j<=4;j++)n+=e.sample(cw[(start+j)%4]);CHECK(n==1);n=0;for(int j=1;j<=4;j++)n+=e.sample(cw[(start+4-j)%4]);CHECK(n==-1);}
+ Encoder e;e.begin(3);CHECK(e.sample(2)==0);CHECK(e.sample(3)==0);CHECK(e.sample(2)==0);CHECK(e.sample(0)==0);CHECK(e.sample(1)==0);CHECK(e.sample(3)==1);CHECK(e.sample(0)==0);CHECK(e.accum==0);
+ CHECK(adjust(0,-1,10,false)==0);CHECK(adjust(999,1,10,false)==1000);CHECK(adjust(500,3,10,false)==530);CHECK(adjust(500,3,10,true)==470);CHECK(adjust(500,INT32_MIN,100,true)==1000);CHECK(adjust(500,INT32_MAX,100,true)==0);
+ Encoder half;half.begin(0);CHECK(half.sample(1,2)==0);CHECK(half.sample(3,2)==1);CHECK(half.sample(2,2)==0);CHECK(half.sample(0,2)==1);CHECK(half.sample(1,2)==0);CHECK(half.sample(0,2)==0);
+ std::cout<<checks<<" encoder checks passed\n";
+}

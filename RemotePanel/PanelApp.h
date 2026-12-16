@@ -1,0 +1,221 @@
+#pragma once
+#include <Arduino.h>
+#include <Wire.h>
+#include <WebServer.h>
+#include <Preferences.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SH110X.h>
+#include <esp_system.h>
+#include "EthernetConfig.h"
+#include "Protocol.h"
+#include "VersionInfo.h"
+#include "PumpLogic.h"
+#include "PanelLogic.h"
+#include "NetDiag.h"
+#include "DebugGate.h"
+#include "EncoderLogic.h"
+#include "AccessConfig.h"
+#include <atomic>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+
+struct Settings {uint16_t fstep=10,sstep=10;bool frev=false,srev=false;uint8_t contrast=207;uint16_t manualMinutes=10;};
+Settings cfg;
+WebServer web(80);
+std::atomic<bool> webActive{false};
+bool displayOK=false;
+std::atomic<bool> fwRequest{false},fwAck{false};
+uint32_t csrf=0;
+Adafruit_SH1106G oled(128,64,&Wire,-1,100000,100000);
+netdiag::Service diagnostics;
+NetworkClient client;
+bool connected=false,waiting=false,haveStatus=false;
+uint32_t session=0,attempt=0,lastSent=0,lastReply=0,lastDraw=0,lastSample=0;
+uint16_t seq=0,flow=0,spit=0;
+uint8_t rx[proto::SIZE];size_t used=0;proto::Frame status{};
+panel::ManualLatch manual;
+panel::DebugGate test;
+uint32_t sentCount=0,replyCount=0,dropCount=0,connectCount=0;
+uint16_t rawFlow=0,rawSpit=0;
+bool screenActive=false;uint32_t screenAt=0;
+struct Button {bool raw=false,stable=false;uint32_t changed=0;bool read(uint8_t pin,uint32_t now){bool v=digitalRead(pin)==LOW;if(v!=raw){raw=v;changed=now;}if(!v)stable=false;else if(proto::elapsed(now,changed,25))stable=true;return stable;}};
+Button fastSw,airSw,manualSw;
+#if CONFIG_IDF_TARGET_ESP32P4
+Button flowSw,spitSw;
+bool flowPressed=false,spitPressed=false,flowFine=false,spitFine=false;
+#endif
+struct DebugRequest {uint8_t action=0;uint32_t id=0,at=0;uint16_t f=0,s=0;bool run=false;};
+DebugRequest arming{};
+bool webRun=false;
+void drop();
+bool pumpLive(uint32_t now){return ethReady()&&haveStatus&&!proto::elapsed(now,lastReply,proto::TIMEOUT)&&(status.flags&proto::LINK);}
+bool gatewayLive(uint32_t now){return ethReady()&&(diagnostics.live(now)||pumpLive(now));}
+const char* mode(uint8_t s){switch(s){case proto::IDLE:return "BEREIT";case proto::AIR_ONLY:return "AIR ONLY";case proto::PREAIR:return "VORLUFT";case proto::SPIT:return "SPIT";case proto::NORMAL:return "COOLANT";case proto::FAST_PUMP:return "FAST PUMP";default:return "STOERUNG";}}
+panel::Encoder encF,encS;
+std::atomic<int32_t> deltaF{0},deltaS{0};
+std::atomic<uint32_t> desired{UINT32_MAX};
+std::atomic<bool> encoderReady{false};
+uint32_t changedAt=0;bool valuesDirty=false;
+uint8_t readAB(uint8_t a,uint8_t b){return (digitalRead(a)?2:0)|(digitalRead(b)?1:0);}
+void encoderTask(void*){for(;;){deltaF.fetch_add(encF.sample(readAB(FLOW_A,FLOW_B),FLOW_EDGES));deltaS.fetch_add(encS.sample(readAB(SPIT_A,SPIT_B),SPIT_EDGES));vTaskDelay(1);}}
+void loadSettings(){Preferences n;if(!n.begin("panel08",true))return;cfg.fstep=n.getUShort("fstep",10);cfg.sstep=n.getUShort("sstep",10);cfg.frev=n.getBool("frev",false);cfg.srev=n.getBool("srev",false);cfg.contrast=n.getUChar("contrast",207);cfg.manualMinutes=n.getUShort("manualMin",10);uint32_t vals=n.getUInt("values",0);n.end();flow=uint16_t(vals>>16);spit=uint16_t(vals);if(flow>1000)flow=0;if(spit>1000)spit=0;if(cfg.fstep<1||cfg.fstep>100)cfg.fstep=10;if(cfg.sstep<1||cfg.sstep>100)cfg.sstep=10;if(cfg.manualMinutes>60)cfg.manualMinutes=10;}
+bool saveSettings(const Settings& s){Preferences n;if(!n.begin("panel08",false))return false;bool ok=true;ok &= n.putUShort("fstep",s.fstep)==2;ok &= n.putUShort("sstep",s.sstep)==2;ok &= n.putBool("frev",s.frev)==1;ok &= n.putBool("srev",s.srev)==1;ok &= n.putUChar("contrast",s.contrast)==1;ok &= n.putUShort("manualMin",s.manualMinutes)==2;n.end();return ok;}
+void setContrast(){if(!displayOK)return;Wire.beginTransmission(0x3C);Wire.write(uint8_t(0x00));Wire.write(uint8_t(0x81));Wire.write(cfg.contrast);Wire.endTransmission();}
+void sampleNow(){uint16_t oldF=flow,oldS=spit;uint32_t v=desired.exchange(UINT32_MAX);if(v!=UINT32_MAX){flow=uint16_t(v>>16);spit=uint16_t(v);}uint16_t fs=cfg.fstep,ss=cfg.sstep;
+#if CONFIG_IDF_TARGET_ESP32P4
+ bool fp=flowSw.read(FLOW_SW,millis()),sp=spitSw.read(SPIT_SW,millis());
+ if(fp&&!flowPressed)flowFine=!flowFine;
+ if(sp&&!spitPressed)spitFine=!spitFine;
+ flowPressed=fp;spitPressed=sp;
+ if(flowFine)fs=1;if(spitFine)ss=1;
+#endif
+ flow=panel::adjust(flow,deltaF.exchange(0),fs,cfg.frev);spit=panel::adjust(spit,deltaS.exchange(0),ss,cfg.srev);rawFlow=readAB(FLOW_A,FLOW_B);rawSpit=readAB(SPIT_A,SPIT_B);uint32_t now=millis();if(webActive&&webRun&&test.action&&(v!=UINT32_MAX||oldF!=flow||oldS!=spit)){test.flow=flow;test.spit=spit;}if(oldF!=flow||oldS!=spit){changedAt=now;valuesDirty=true;}if(valuesDirty&&proto::elapsed(now,changedAt,1500)){Preferences n;if(n.begin("panel08",false)){if(n.putUInt("values",(uint32_t(flow)<<16)|spit)==4)valuesDirty=false;n.end();}changedAt=now;}}
+void centered(int x,int width,int y,const char* s,uint8_t size=1){oled.setTextSize(size);int len=strlen(s)*6*size;oled.setCursor(x+(width-len)/2,y);oled.print(s);oled.setTextSize(1);}
+void badge(int x,const char* s,bool ok){oled.setCursor(x,1);oled.print(s);int bx=x+21;oled.drawRect(bx,1,7,7,SH110X_WHITE);if(ok)oled.fillRect(bx+2,3,3,3,SH110X_WHITE);}
+void formatTenths(char* buf,size_t n,uint16_t v){snprintf(buf,n,"%u.%u",unsigned(v/10),unsigned(v%10));}
+void draw(uint32_t now){
+ if(!displayOK||!proto::elapsed(now,lastDraw,150))return;lastDraw=now;
+ bool net=ethReady(),gw=gatewayLive(now),live=pumpLive(now);
+ oled.clearDisplay();oled.setTextColor(SH110X_WHITE);oled.setTextWrap(false);oled.setTextSize(1);
+ badge(0,"ETH",net);badge(32,"GW",gw);badge(64,"PMP",live);badge(96,"AP",gw&&diagnostics.remote.ap);oled.drawFastHLine(0,10,128,SH110X_WHITE);
+ if(screenActive){oled.clearDisplay();oled.drawRect(0,0,128,64,SH110X_WHITE);for(int y=0;y<64;y+=8)for(int x=0;x<128;x+=8)if(((x+y)/8)%2)oled.fillRect(x,y,8,8,SH110X_WHITE);oled.display();return;}
+ if(webActive){centered(0,128,15,"WEBBEDIENUNG");centered(0,128,29,test.action?mode(status.state):"BEFEHL VORBEREITEN");centered(0,128,41,live?"PUMPBOARD OK":"PUMPBOARD FEHLT");centered(0,128,56,test.action?"BEFEHL LAEUFT":"BEFEHL STARTET");oled.display();return;}
+ oled.drawFastVLine(63,14,35,SH110X_WHITE);oled.drawFastHLine(0,51,128,SH110X_WHITE);
+ #if CONFIG_IDF_TARGET_ESP32P4
+ centered(0,63,14,flowFine?"FLOW *":"FLOW");centered(65,63,14,spitFine?"SPIT *":"SPIT");
+#else
+ centered(0,63,14,"FLOW");centered(65,63,14,"SPIT");
+#endif
+ char a[10],b[10],footer[22];formatTenths(a,sizeof a,live?status.v1:pump::flow10(flow));
+ formatTenths(b,sizeof b,(pump::spitMs(spit)+50)/100);
+ centered(0,63,25,a,2);centered(65,63,25,b,2);centered(0,63,43,"ml/h SOLL");centered(65,63,43,"Sekunden");
+ const char* text="BEREIT";
+ if(!net)text="ETHERNET FEHLT";else if(!gw)text="GATEWAY FEHLT";else if(!live)text="WARTE AUF PUMPBOARD";
+ else if(!(status.flags&proto::OUTPUTS_ENABLED)){snprintf(footer,sizeof footer,"TEST: %s",(status.flags&proto::MANUAL_ACTIVE)?"MANUELL":mode(status.state));text=footer;}
+ else if(status.state==proto::SPIT){formatTenths(b,sizeof b,(status.v2+99)/100);snprintf(footer,sizeof footer,"SPIT REST %s s",b);text=footer;}
+ else if(status.state==proto::FAST_PUMP)text="FAST PUMP";
+ else if(status.state==proto::PREAIR)text="VORLUFT";
+ else if(status.state==proto::NORMAL)text=(status.flags&proto::MANUAL_ACTIVE)?"KUEHLUNG MANUELL":"KUEHLUNG AKTIV";
+ else if(status.state==proto::AIR_ONLY)text="AIR ONLY";
+ else if(!(status.flags&proto::ARMED))text="COOLANT AUS/EIN";
+ else if(!(status.flags&proto::MANUAL_READY)||!manual.ready)text="TASTER LOESEN";
+ else text=mode(status.state);
+ centered(0,128,56,text);oled.display();
+}
+void otaScreen(unsigned pct){if(!displayOK)return;oled.clearDisplay();oled.setTextColor(SH110X_WHITE);centered(0,128,0,"FIRMWARE UPDATE");centered(0,128,16,"STEUERLINK AUS");char b[12];snprintf(b,sizeof b,"%u%%",pct);centered(0,128,29,b,2);centered(0,128,55,"NICHT AUSSCHALTEN");oled.display();}
+void otaErrorScreen(){if(!displayOK)return;oled.clearDisplay();oled.setTextColor(SH110X_WHITE);centered(0,128,0,"UPDATE FEHLER");centered(0,128,20,"STEUERLINK AUS");centered(0,128,45,"NEUSTART / OTA");oled.display();}
+// HTTP runs in a separate task: slow clients must not block the pump loop.
+struct Snapshot {
+ uint32_t at, pumpAge, gwAge, sent, replies, drops, connects, heap, sessionId;
+ uint16_t rawF,rawS,f,s,seqNo; bool eth,gw,pump,tcp,fast,air,key,manualOn,canTest,screen,display,ap;
+ uint8_t testAction; uint32_t testId; proto::Frame frame;netdiag::Stats gwStats;
+};
+portMUX_TYPE stateMux=portMUX_INITIALIZER_UNLOCKED;
+Snapshot snap{};DebugRequest pending{};uint32_t keepId=0,keepAt=0;bool stopPending=false,screenPending=false;
+void drop(){arming=DebugRequest{};portENTER_CRITICAL(&stateMux);pending=DebugRequest{};keepId=0;keepAt=0;stopPending=false;portEXIT_CRITICAL(&stateMux);if(connected)++dropCount;test.reset();webRun=false;webActive.store(false);client.stop();connected=false;waiting=false;used=0;haveStatus=false;manual.reset();}
+Settings webSettings, nextSettings;bool settingsPending=false;
+void applyPendingSettings(){Settings n;bool changed=false;portENTER_CRITICAL(&stateMux);if(settingsPending){n=nextSettings;settingsPending=false;changed=true;}portEXIT_CRITICAL(&stateMux);if(changed){cfg=n;setContrast();}}
+bool otherReleased();
+bool localGuard(uint32_t now){return encoderReady.load()&&pumpLive(now)&&!(status.flags&proto::COOLANT)&&!(status.aux&(proto::AUX_LOCAL_FAST|proto::AUX_LOCAL_AIR))&&digitalRead(MANUAL_PIN)==HIGH&&otherReleased();}
+bool otherReleased(){return digitalRead(FAST_PIN)==HIGH&&digitalRead(AIR_PIN)==HIGH;}
+void publish(uint32_t now){
+ static uint32_t last=0;if(!proto::elapsed(now,last,75))return;last=now;
+ Snapshot v{};v.at=now;v.eth=ethReady();v.gw=gatewayLive(now);v.pump=pumpLive(now);v.tcp=connected;v.pumpAge=haveStatus?uint32_t(now-lastReply):UINT32_MAX;v.gwAge=diagnostics.age(now);v.rawF=rawFlow;v.rawS=rawSpit;v.f=flow;v.s=spit;v.fast=digitalRead(FAST_PIN)==LOW;v.air=digitalRead(AIR_PIN)==LOW;v.key=digitalRead(MANUAL_PIN)==LOW;v.manualOn=manual.active;v.canTest=!webActive&&!(status.aux&proto::AUX_WEB_COMMAND)&&localGuard(now)&&!manual.active&&status.state==proto::IDLE&&!(status.flags&(proto::AIR_OUT|proto::LIQ_OUT|proto::MANUAL_ACTIVE));v.screen=screenActive;v.display=displayOK;v.testAction=test.action;v.testId=test.id;v.frame=status;v.gwStats=diagnostics.remote;v.ap=v.gw&&diagnostics.remote.ap;v.sent=sentCount;v.replies=replyCount;v.drops=dropCount;v.connects=connectCount;v.heap=ESP.getFreeHeap();v.sessionId=session;v.seqNo=seq;
+ portENTER_CRITICAL(&stateMux);snap=v;portEXIT_CRITICAL(&stateMux);
+}
+Snapshot snapshot(){Snapshot v;portENTER_CRITICAL(&stateMux);v=snap;portEXIT_CRITICAL(&stateMux);if(proto::elapsed(millis(),v.at,500)){v.pump=false;v.gw=false;v.canTest=false;v.ap=false;}return v;}
+// Browser request enters a private test session automatically; wait for AVR neutral ACK.
+void pollDebug(uint32_t now){
+ DebugRequest r;bool stop,screen;uint32_t kid,kat;portENTER_CRITICAL(&stateMux);r=pending;pending=DebugRequest{};stop=stopPending;stopPending=false;screen=screenPending;screenPending=false;kid=keepId;kat=keepAt;portEXIT_CRITICAL(&stateMux);
+ if(screenActive&&proto::elapsed(now,screenAt,3000))screenActive=false;
+ if(screen&&displayOK&&!webActive){screenActive=true;screenAt=now;}
+ bool permit=localGuard(now);
+ if(stop){screenActive=false;drop();return;}
+ if(!permit){arming=DebugRequest{};test.reset();if(webActive){webActive.store(false);manual.reset();}return;}
+ if(r.action&&!webActive&&!(status.aux&proto::AUX_WEB_COMMAND)&&!manual.active&&status.state==proto::IDLE&&!(status.flags&(proto::AIR_OUT|proto::LIQ_OUT|proto::MANUAL_ACTIVE))&&!proto::elapsed(now,r.at,1000)){screenActive=false;arming=r;webRun=r.run;webActive.store(true);manual.reset();}
+ if(arming.action){if(kid!=arming.id||proto::elapsed(now,kat,testpolicy::KEEP_MS)||proto::elapsed(now,arming.at,2500)){arming=DebugRequest{};webActive.store(false);manual.reset();return;}
+  if((status.aux&proto::AUX_WEB_COMMAND)&&(status.flags&proto::MANUAL_READY)&&status.state==proto::IDLE){test.start(now,true,arming.action,arming.id,arming.f,arming.s,arming.run);arming=DebugRequest{};}}
+ test.tick(now,permit,kid,kat);
+ if(webActive&&!arming.action&&!test.action){webActive.store(false);manual.reset();}
+}
+uint32_t panelOtaCapacity();
+void registerPanelUpdater();
+static void panelHttpTick();
+#include "DebugWeb.h"
+#include "PanelUpdate.h"
+// USB-C on Waveshare P4 is the UART0 bridge, not native USB CDC.
+static bool wireReady=false,ethernetStarted=false;
+static uint32_t displayAttempt=0,ethernetAttempt=0;
+static void bootLog(const char* msg){
+#if CONFIG_IDF_TARGET_ESP32P4
+ Serial0.println(msg);Serial0.flush();
+#else
+ Serial.println(msg);Serial.flush();
+#endif
+}
+static void initDisplay(){
+ displayAttempt=millis();bootLog("[I2C] init/scan");
+ if(!wireReady){wireReady=Wire.begin(PIN_SDA,PIN_SCL,100000);if(!wireReady){bootLog("[I2C] begin failed");return;}Wire.setTimeOut(20);}
+ // Only probe the expected OLED and onboard codec; avoid a long full scan on a stuck bus.
+ for(uint8_t addr: {uint8_t(0x18),uint8_t(0x3C),uint8_t(0x3D)}){
+  Wire.beginTransmission(addr);uint8_t e=Wire.endTransmission();char msg[64];snprintf(msg,sizeof msg,"[I2C] 0x%02X result=%u",unsigned(addr),unsigned(e));bootLog(msg);
+ }
+ Wire.beginTransmission(0x3C);if(Wire.endTransmission()!=0){bootLog("[OLED] 0x3C missing; continuing");return;}
+ displayOK=oled.begin(0x3C,true);bootLog(displayOK?"[OLED] OK":"[OLED] begin failed");
+ if(displayOK){oled.clearDisplay();oled.setTextColor(SH110X_WHITE);oled.setCursor(0,0);oled.print("PANEL v0.11");oled.display();setContrast();}
+}
+static void initEthernet(){ethernetAttempt=millis();bootLog("[ETH] begin");ethernetStarted=startEthernet(11);bootLog(ethernetStarted?"[ETH] driver OK":"[ETH] driver failed");}
+void setup(){
+#if CONFIG_IDF_TARGET_ESP32P4
+ Serial0.begin(115200,SERIAL_8N1,38,37);
+#else
+ Serial.begin(115200);
+#endif
+ delay(100);bootLog("[BOOT] PumpPanel v0.11");bootLog(BOARD_PROFILE);
+ char msg[100];snprintf(msg,sizeof msg,"[BOOT] reset=%d chip=%s rev=%u heap=%lu",int(esp_reset_reason()),ESP.getChipModel(),unsigned(ESP.getChipRevision()),(unsigned long)ESP.getFreeHeap());bootLog(msg);
+ bootLog("[GPIO] begin");pinMode(FAST_PIN,INPUT_PULLUP);pinMode(AIR_PIN,INPUT_PULLUP);pinMode(MANUAL_PIN,INPUT_PULLUP);
+#if CONFIG_IDF_TARGET_ESP32P4
+ pinMode(FLOW_A,INPUT_PULLUP);pinMode(FLOW_B,INPUT_PULLUP);pinMode(SPIT_A,INPUT_PULLUP);pinMode(SPIT_B,INPUT_PULLUP);pinMode(FLOW_SW,INPUT_PULLUP);pinMode(SPIT_SW,INPUT_PULLUP);
+#else
+ pinMode(FLOW_A,INPUT);pinMode(FLOW_B,INPUT);pinMode(SPIT_A,INPUT);pinMode(SPIT_B,INPUT_PULLUP);
+#endif
+ bootLog("[NVS] begin");webActive.store(false);loadSettings();bootLog("[NVS] done");
+ bootLog("[ENC] begin");encF.begin(readAB(FLOW_A,FLOW_B));encS.begin(readAB(SPIT_A,SPIT_B));encoderReady.store(xTaskCreate(encoderTask,"encoders",4096,nullptr,3,nullptr)==pdPASS);bootLog(encoderReady.load()?"[ENC] OK":"[ENC] task failed");
+ initDisplay();initEthernet();bootLog("[HTTP] begin");startPortal();bootLog("[READY] loop");
+}
+void loop(){
+ static uint32_t lastLog=0;uint32_t t=millis();
+ if(!fwRequest.load()&&!connected){
+  if(!displayOK&&proto::elapsed(t,displayAttempt,10000))initDisplay();
+  if(!ethernetStarted&&proto::elapsed(t,ethernetAttempt,10000))initEthernet();
+ }
+ if(proto::elapsed(t,lastLog,3000)){lastLog=t;char msg[128];snprintf(msg,sizeof msg,"[RUN] OLED=%u ETH=%s IP=%s GW=%u ENC=%u",unsigned(displayOK),ethMode(),ETH.localIP().toString().c_str(),unsigned(gatewayLive(t)),unsigned(encoderReady.load()));bootLog(msg);}
+ if(pollEthernet(millis()))drop();
+ diagnostics.poll(ethReady(),false,millis());
+ if(fwRequest.load()){if(!fwAck.load()){drop();screenActive=false;delay(550);otaScreen(0);fwAck.store(true);}static uint8_t prev=255;uint8_t pct=otaProgress.load();if(pct!=prev){otaScreen(pct);prev=pct;}publish(millis());delay(5);return;}
+ fwAck.store(false);panelUpdatePoll();if(fwRequest.load())return;
+ uint32_t now=millis();
+ bool fast=fastSw.read(FAST_PIN,now),air=airSw.read(AIR_PIN,now),key=manualSw.read(MANUAL_PIN,now);
+ applyPendingSettings();
+ if(proto::elapsed(now,lastSample,20)){lastSample=now;sampleNow();}
+ pollDebug(now);
+ now=millis();publish(now);
+ if(!ethReady()||!encoderReady.load()){if(connected)drop();draw(now);delay(5);return;}
+ if(!connected){if(proto::elapsed(now,attempt,500)){attempt=now;if(diagnostics.live(now)&&client.connect(diagnostics.peerIP(),proto::PORT,100)){connected=true;++connectCount;test.reset();client.setNoDelay(true);session=esp_random();if(!session)session=1;seq=0;waiting=false;used=0;manual.reset();lastSent=now-proto::PERIOD;lastReply=now;}}draw(now);delay(2);return;}
+ if(!diagnostics.live(now)||client.remoteIP()!=diagnostics.peerIP()||!client.connected()||proto::elapsed(now,lastReply,proto::TIMEOUT)){drop();draw(now);return;}
+ if(waiting){while(client.available()&&used<proto::SIZE){int v=client.read();if(v<0)break;rx[used++]=uint8_t(v);}if(used==proto::SIZE){proto::Frame s;if(!proto::decode(rx,s)||s.type!=proto::STATUS||s.session!=session||s.seq!=seq){drop();draw(now);return;}status=s;++replyCount;lastReply=now;haveStatus=true;waiting=false;used=0;}}
+ bool allReleased=digitalRead(FAST_PIN)==HIGH&&digitalRead(AIR_PIN)==HIGH&&digitalRead(MANUAL_PIN)==HIGH;
+ if(!webActive)manual.update(now,encoderReady.load()&&pumpLive(now)&&(status.flags&proto::MANUAL_READY),digitalRead(MANUAL_PIN)==LOW,key,allReleased,uint32_t(cfg.manualMinutes)*60000UL);
+ if(!waiting&&proto::elapsed(now,lastSent,proto::PERIOD)){
+  // No remote manual command until all three physical controls have been released
+  // after a fresh session AND the AVR reports manual-ready.
+  uint8_t flags=encoderReady.load()&&manual.ready?((fast?proto::FAST:0)|(air?proto::AIR:0)|(manual.active?proto::MANUAL:0)):0;
+  if(webActive){
+   // Recheck local permission immediately before sending. Neutral web-command frame establishes safe arbitration on AVR.
+   if(!localGuard(now))test.stop();
+   flags=proto::WEB_COMMAND|(webRun?proto::WEB_RUN:0)|test.action;
+  }
+  proto::Frame f{proto::CMD,session,++seq,webActive&&test.action?test.flow:flow,webActive&&test.action?test.spit:spit,flags,0,0};uint8_t b[proto::SIZE];proto::encode(f,b);if(client.write(b,sizeof b)!=sizeof b){drop();draw(now);return;}++sentCount;waiting=true;lastSent=now;
+ }
+ draw(now);delay(1);
+}
