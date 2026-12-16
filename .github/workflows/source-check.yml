@@ -1,0 +1,34 @@
+name: Firmware source check
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'firmware/**'
+      - 'Shared/**'
+      - 'Gateway/**'
+      - 'RemotePanel/**'
+      - 'PumpController/**'
+      - '.github/workflows/source-check.yml'
+permissions:
+  contents: read
+jobs:
+  source-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check migration completeness
+        shell: bash
+        run: |
+          set -eu
+          missing=0
+          for name in Gateway.ino RemotePanel.ino PumpController.ino Protocol.h; do
+            if ! find . -type f -name "$name" -print -quit | grep -q .; then
+              echo "::error::Missing original source: $name"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "Original firmware archive must be imported; no binaries generated."
+            exit 1
+          fi
+          echo "Source entry points present. Compilation requires validated board profiles."
