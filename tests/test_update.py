@@ -4,6 +4,7 @@ from pack import readhex, writehex, area, app, package, LIMIT
 from uart_recovery import crc16, frame
 from verify_pup import verify
 class Tests(unittest.TestCase):
+ @unittest.skipUnless((pathlib.Path(__file__).resolve().parents[1]/'Recovery'/'PumpBoard_ISP_Backup.hex').is_file(), 'private recovery backups not present')
  def test_backup(self):
   p=pathlib.Path(__file__).resolve().parents[1]/'Recovery'
   d=area(readhex(p/'PumpBoard_ISP_Backup.hex'),0,32768)

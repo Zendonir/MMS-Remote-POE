@@ -1,15 +1,24 @@
-# MMS Remote POE
+# MMS Remote POE – Firmware Center
 
-Central firmware repository for PumpController (ATmega328P), Gateway WT32-ETH01, RemotePanel WT32 and Waveshare ESP32-P4 PoE.
+**[Firmware installieren und seriellen Monitor öffnen](https://zendonir.github.io/MMS-Remote-POE/)**
 
-## Status
+Zentrales Quellprojekt v0.11.0 für PumpController ATmega328P, Gateway WT32-ETH01, Bedienpanel WT32-ETH01 sowie Waveshare ESP32-P4-POE-ETH. Die P4-Builds unterscheiden zusätzlich die Chiprevision vor v3.00 und ab v3.00. Die Chiprevision ist nicht die Platinenrevision.
 
-Migration pending: original PUMPBoard_Firmware_v0.9_Quellprojekt.zip or v0.10 source archive required. No substitute firmware or unverified flash images are published.
+## Dokumentation
 
-## Web installer
+- [Installation und Fehlerdiagnose](docs/guide.html)
+- [Anschlussplan](ANSCHLUSSPLAN.md)
+- [P4-Startdiagnose](P4_START_HIER.md)
+- [DHCP und Fallback-Netz](NETZWERK_DHCP.md)
+- [Build und Veröffentlichung](docs/BUILD.md)
+- [Historische Installationsanleitung v0.10](INSTALLATION.md)
 
-Enable GitHub Pages in Settings > Pages > Deploy from a branch > main > /docs. The installer only offers targets with published manifests under docs/firmware/<target>/manifest.json. ESP32 targets use USB Web Serial (Chrome/Edge); AVR requires a compatible ISP/bootloader workflow.
+## Firmware und Installation
 
-## Build and compatibility
+Die Website bietet nur tatsächlich gebaute Images an. USB-Vollinstallation der ESP-Geräte kann gespeicherte Einstellungen überschreiben. Für normale Updates die geprüften PUP-Pakete über den lokalen Gateway-Firmwaremanager verwenden. Der Browser-USB-Flasher des PumpControllers benötigt den bereits installierten PUP7-Bootloader; Erstinstallation/Bootloader-Reparatur bleibt ein ISP-Vorgang. Original-Flash- und EEPROM-Backups wurden bewusst nicht in dieses öffentliche Repository übernommen. Zugangsdaten vor Einsatz anpassen und Netzwerk isolieren.
 
-GitHub Actions build setup requires original source, board profiles and dependencies. Preserve existing .pup protocol and bootloader. Verify P4 Ethernet PHY, OLED I2C, encoder GPIOs and board revision. Disconnect actuator power during commissioning.
+## Entwicklung
+
+GitHub Actions kompiliert und prüft Firmware für alle Zielprofile und veröffentlicht die Website als Pages-Artefakt. Der Workflow ist manuell startbar; nur Änderungen am Build-Workflow selbst lösen einen automatischen Build aus. Keine Hardwarefreigabe: Ersttests ausschließlich bei getrennter Pumpen-/Ventillast und sicher stillgesetzter Maschine.
+
+`python tools/run_tests.py` führt Hosttests aus. Der Test der privaten Original-Backups wird in öffentlichen Checkouts übersprungen.

@@ -1,0 +1,9 @@
+Build/
+pages-output/
+site/
+**/build/
+**/__pycache__/
+Recovery/
+*.pup
+*.elf
+*.map

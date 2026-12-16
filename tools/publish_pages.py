@@ -1,12 +1,14 @@
 """Generate web installer assets only from successful builds. Never programs hardware."""
-import json, pathlib, shutil, re, sys, shlex
+import json, pathlib, shutil, re, sys, hashlib
 root=pathlib.Path(__file__).resolve().parents[1]
 out=root/'pages-output'
 if out.exists(): shutil.rmtree(out)
 out.mkdir()
 catalog={}
-targets=[('Pump','PumpController','PumpController',''),('Gateway','Gateway_WT32','Gateway','ESP32'),('PanelWT32','RemotePanel_WT32','RemotePanel','ESP32'),('PanelP4','RemotePanel_P4','RemotePanel','ESP32-P4')]
-version='0.11.0'
+targets=[('Pump','PumpController','PumpController',''),('Gateway','Gateway_WT32','Gateway','ESP32'),('PanelWT32','RemotePanel_WT32','RemotePanel','ESP32'),('PanelP4','RemotePanel_P4','RemotePanel','ESP32-P4'),('PanelP4V3','RemotePanel_P4_V3','RemotePanel','ESP32-P4')]
+version_match=re.search(r'TEXT\[\]="([0-9.]+)"', (root/'Shared/VersionInfo.h').read_text())
+if not version_match: raise RuntimeError('Firmware version missing')
+version=version_match.group(1)
 for key,label,sketch,chip in targets:
     src=root/'Build'/label; dest=out/key; dest.mkdir()
     pup=root/'Build'/(label+'.pup'); shutil.copy2(pup,dest/pup.name)
@@ -25,5 +27,6 @@ for key,label,sketch,chip in targets:
         manifest={'name':'MMS '+label,'version':version,'new_install_prompt_erase':True,'builds':[{'chipFamily':chip,'parts':[{'path':merged.name,'offset':0}]}]}
         (dest/'manifest.json').write_text(json.dumps(manifest,indent=2))
         e['manifest']=f'firmware/{key}/manifest.json'
+    e['sha256']={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in dest.iterdir() if p.is_file()}
     catalog[key]=e
 (out/'catalog.json').write_text(json.dumps(catalog,indent=2))
