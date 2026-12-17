@@ -1,4 +1,4 @@
-# Anschlussplan v0.11 – Bedienbox mit zwei EC11-Endlosdrehgebern
+# Anschlussplan v0.12 – Bedienbox mit zwei EC11-Endlosdrehgebern
 
 ## Waveshare ESP32-P4-POE-ETH (ohne WiFi6), Rev 1.1
 
@@ -10,9 +10,12 @@
 | SPIT B | 19 | 2 |
 | FLOW Drucktaster | 20 | 35 |
 | SPIT Drucktaster | 21 | 34 |
-| OLED SDA | 7 | 17 |
-| OLED SCL | 8 | 16 |
-| OLED VDD / Pull-ups | 3V3 | 36 |
+| TFT SCL (SPI SCK) | 27 | 27 |
+| TFT SDA (SPI MOSI) | 32 | 26 |
+| TFT RST | 26 | 29 |
+| TFT DC | 23 | 31 |
+| TFT CS | 22 | 32 |
+| TFT VCC / BL* | 3V3 | 36 |
 | GND | GND | 3, 8, 13, 18, 23, 28, 33, 38 |
 | FAST PUMP | 14 | 9 |
 | AIR ONLY | 15 | 7 |
@@ -53,7 +56,7 @@ GPIO A --------+---- A     B ---------+-------- GPIO B
 
 A und B sind die zwei Quadraturkontakte, C ist der gemeinsame Kontakt (Datenblatt / Durchgang prüfen; bei nackten EC11 oft Mitte). P4: Je ein Tasterkontakt nach GND, der andere an GPIO20 (FLOW) bzw. GPIO21 (SPIT). Druck schaltet zwischen Schrittweite 1 und konfigurierter Schrittweite um; * im Display zeigt Feinmodus. WT32: Tasterkontakte unbenutzt. Kein 5 V an Signale. Vier Pull-ups à 4,7 kΩ an 3,3 V; kurze Leitungen, gemeinsame Masse. Bei einem Modul mit integrierten Pull-ups sicherstellen, dass diese nur nach 3,3 V gehen. Kein 100-nF-Kondensator pauschal nötig; Entprellung durch Graycode-Auswertung; bei Störungen Leitungsführung überprüfen. Optional kleine Filterkondensatoren erst nach Signalprüfung. Wenn Drehung falsch herum: A/B tauschen oder in Einstellungen invertieren.
 
-FAST / MANUAL Schließer, AIR rastender Schließer, je GPIO nach GND. Interner Pull-up. OLED SH1106 I2C Adresse 0x3C, 128x64, 3,3 V.
+FAST / MANUAL Schließer, AIR rastender Schließer, je GPIO nach GND. Interner Pull-up. WT32: OLED SH1106 I2C Adresse 0x3C, 128x64, 3,3 V. P4: ST7789 SPI 240x240, alle Displayleitungen rechts. *BL nur direkt an 3V3, wenn Modul für direkte Versorgung ausgelegt ist. Keine Versorgung über GPIO.
 
 ## Gateway unverändert
 

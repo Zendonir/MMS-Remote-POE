@@ -2,7 +2,9 @@
 
 **[Firmware installieren und seriellen Monitor öffnen](https://zendonir.github.io/MMS-Remote-POE/)**
 
-Zentrales Quellprojekt v0.11.0 für PumpController ATmega328P, Gateway WT32-ETH01, Bedienpanel WT32-ETH01 sowie Waveshare ESP32-P4-POE-ETH. Die P4-Builds unterscheiden zusätzlich die Chiprevision vor v3.00 und ab v3.00. Die Chiprevision ist nicht die Platinenrevision.
+Zentrales Quellprojekt v0.12.0 für PumpController ATmega328P, Gateway WT32-ETH01, Bedienpanel WT32-ETH01 sowie Waveshare ESP32-P4-POE-ETH. Die P4-Builds unterscheiden zusätzlich die Chiprevision vor v3.00 und ab v3.00. Die Chiprevision ist nicht die Platinenrevision.
+
+P4: ST7789 1,54 Zoll, 240 × 240, SPI; WT32 bleibt beim SH1106. Taster und Drehgeber unverändert.
 
 ## Dokumentation
 
