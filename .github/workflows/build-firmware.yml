@@ -1,5 +1,5 @@
 name: Build firmware
-# v0.12 ST7789 display support; synchronized version headers and explicit board include
+# v0.12 ST7789 display support; version-independent host assertion
 on:
   workflow_dispatch:
   push:

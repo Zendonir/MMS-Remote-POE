@@ -30,7 +30,7 @@ int main(){
  CHECK(!c.step(60701,false,false,false).air);CHECK(c.step(60702,true,false,false).air); // fresh CNC demand allowed
  panel::DebugGate g;CHECK(!g.start(0,true,FAST,1,100,100,true));CHECK(g.start(0,true,AIR,1,100,100,true));g.tick(1499,true,1,0);CHECK(g.action==AIR);g.tick(1500,true,1,0);CHECK(!g.action); // browser loss
  CHECK(g.start(1000,true,MANUAL,2,100,100,true));g.tick(60999,true,2,60998);CHECK(g.action==MANUAL);g.tick(61000,true,2,60999);CHECK(!g.action);
- uint8_t v[SIZE];fwversion::encode(v);CHECK(fwversion::decode(v)==2817);v[5]^=1;CHECK(!fwversion::decode(v));Frame status{STATUS,123,1,1,1,0,0,0};encode(status,v);CHECK(!fwversion::decode(v));
+ uint8_t v[SIZE];fwversion::encode(v);CHECK(v[4]==fwversion::MAJOR&&v[5]==fwversion::MINOR&&v[6]==fwversion::PATCH);CHECK(fwversion::decode(v)==((uint32_t(fwversion::MAJOR)<<16)|(uint32_t(fwversion::MINOR)<<8)|fwversion::PATCH)+1);v[5]^=1;CHECK(!fwversion::decode(v));Frame status{STATUS,123,1,1,1,0,0,0};encode(status,v);CHECK(!fwversion::decode(v));
  CHECK(ota::OK==1);CHECK(ota::LEGACY_REJECT==0);for(uint8_t i=0;i<=10;i++)CHECK(std::strlen(ota::message(i))>0);
  std::cout<<n<<" web-run, re-arm, timeout and OTA reply checks passed\n";
 }
