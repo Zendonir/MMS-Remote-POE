@@ -1,5 +1,6 @@
 #pragma once
 // P4 only: SPI display, no MISO. BL wired to 3V3 (module must include current limiting).
+#include "BoardProfile.h"
 #include <SPI.h>
 #include <Adafruit_ST7789.h>
 Adafruit_ST7789 tft(&SPI,TFT_CS,TFT_DC,TFT_RST);
