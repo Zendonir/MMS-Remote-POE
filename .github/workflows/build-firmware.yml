@@ -1,11 +1,12 @@
 name: Build firmware
-# v0.12 ST7789 display support; version-independent host assertion
+# v0.12 ST7789; web flasher updated for ESP32-P4 rev v3.2
 on:
   workflow_dispatch:
   push:
     branches: [main]
     paths:
       - '.github/workflows/build-firmware.yml'
+      - 'docs/**'
 permissions:
   contents: read
 concurrency:
