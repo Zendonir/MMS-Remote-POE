@@ -81,3 +81,5 @@ Ab v0.12.3: D7 startet normale Kühlung mit FLOW/SPIT-Sollwerten, nicht FAST PUM
 Ab v0.12.4 erfasst P4 beide Encoder über GPIO-Flankeninterrupts; bei fehlgeschlagener ISR-Initialisierung wird POLL angezeigt. Die Panel-Webdiagnose zählt A und B getrennt, gültige Schritte und ungültige Doppelsprünge. GPIO-Belegung unverändert. WT32 bleibt bei Polling.
 
 Ab v0.12.5: Panel-Webdiagnose → Eingangslog starten, Eingänge einzeln betätigen, Log stoppen und TXT herunterladen/kopieren. Erfasst IRQ-Pin, AB-Pegel, Quadratur-Akkumulator und Schritt, Panel-Schalter sowie gemeldete PumpBoard-Eingänge. D6 ist bei aktivem D7 nicht separat aus dem bestehenden Protokoll erkennbar. Panel-Puffer 128 Ereignisse; Browser markiert Überläufe. Keine Steuerbefehle durch Logfunktionen.
+
+Ab v0.12.6: P4 PCNT-Hardwarediagnose parallel zur bisherigen IRQ-Auswertung. Netto = gerichteter Quadraturzähler; brutto = erkannte A/B-Flanken (1 µs Hardwarefilter). Die PCNT-Werte steuern keine Ausgänge. -- = Einheit nicht verfügbar; Zählerlimit ±30000.
