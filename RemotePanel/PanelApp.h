@@ -112,7 +112,7 @@ void draw(uint32_t now){
  lcdFrame.fillRoundRect(5,153,230,38,7,LCD_CARD);lcdText(5,230,166,text,strlen(text)>18?1:2,color);
  lcdText(5,112,201,"FAST PUMP",1,digitalRead(FAST_PIN)==LOW?LCD_YELLOW:LCD_MUTED);
  lcdText(123,112,201,"AIR ONLY",1,digitalRead(AIR_PIN)==LOW?LCD_YELLOW:LCD_MUTED);
- lcdText(0,240,226,webActive?"WEBBEDIENUNG":"MMS  v0.12",1,LCD_MUTED);
+ lcdText(0,240,226,webActive?"WEBBEDIENUNG":fwversion::TEXT,1,LCD_MUTED);
  lcdFlush();previousSignature=sig;signatureValid=true;tftDirty=false;
 }
 void otaScreen(unsigned pct){if(!displayOK)return;char b[12];snprintf(b,sizeof b,"%u%%",pct);lcdMessage("FIRMWARE UPDATE",b,"NICHT AUSSCHALTEN / STEUERLINK AUS");}
@@ -208,9 +208,9 @@ static void initDisplay(){
  displayAttempt=millis();bootLog("[TFT] ST7789 SPI SCK=27 MOSI=32 RST=26 DC=23 CS=22");
  if(!lcdFrame.getBuffer()){bootLog("[TFT] framebuffer allocation failed");return;}
  SPI.begin(TFT_SCK,-1,TFT_MOSI,TFT_CS);
- tft.init(240,240,SPI_MODE0);tft.setSPISpeed(16000000);tft.setRotation(0);
+ tft.init(240,240,SPI_MODE0);tft.setSPISpeed(16000000);tft.setPanelOrientation();
  // ST7789 SPI is write-only here: driver init is not proof of a connected display.
- displayOK=true;lcdMessage("MMS PANEL","v0.12","ST7789 / SPI");bootLog("[TFT] init sent; visual check required");
+ displayOK=true;lcdMessage("MMS PANEL",fwversion::TEXT,"ST7789 / SPI");bootLog("[TFT] 240x240, offset 0/0, MADCTL 0x80; visual check required");
 #else
  displayAttempt=millis();bootLog("[I2C] init/scan");
  if(!wireReady){wireReady=Wire.begin(PIN_SDA,PIN_SCL,100000);if(!wireReady){bootLog("[I2C] begin failed");return;}Wire.setTimeOut(20);}
@@ -220,7 +220,7 @@ static void initDisplay(){
  }
  Wire.beginTransmission(0x3C);if(Wire.endTransmission()!=0){bootLog("[OLED] 0x3C missing; continuing");return;}
  displayOK=oled.begin(0x3C,true);bootLog(displayOK?"[OLED] OK":"[OLED] begin failed");
- if(displayOK){oled.clearDisplay();oled.setTextColor(SH110X_WHITE);oled.setCursor(0,0);oled.print("PANEL v0.12");oled.display();setContrast();}
+ if(displayOK){oled.clearDisplay();oled.setTextColor(SH110X_WHITE);oled.setCursor(0,0);oled.print("PANEL ");oled.print(fwversion::TEXT);oled.display();setContrast();}
 #endif
 }
 static void initEthernet(){ethernetAttempt=millis();bootLog("[ETH] begin");ethernetStarted=startEthernet(11);bootLog(ethernetStarted?"[ETH] driver OK":"[ETH] driver failed");}
@@ -230,7 +230,7 @@ void setup(){
 #else
  Serial.begin(115200);
 #endif
- delay(100);bootLog("[BOOT] PumpPanel v0.12");bootLog(BOARD_PROFILE);
+ delay(100);bootLog("[BOOT] PumpPanel");bootLog(fwversion::TEXT);bootLog(BOARD_PROFILE);
  char msg[100];snprintf(msg,sizeof msg,"[BOOT] reset=%d chip=%s rev=%u heap=%lu",int(esp_reset_reason()),ESP.getChipModel(),unsigned(ESP.getChipRevision()),(unsigned long)ESP.getFreeHeap());bootLog(msg);
  bootLog("[GPIO] begin");pinMode(FAST_PIN,INPUT_PULLUP);pinMode(AIR_PIN,INPUT_PULLUP);pinMode(MANUAL_PIN,INPUT_PULLUP);
 #if CONFIG_IDF_TARGET_ESP32P4

@@ -1,5 +1,5 @@
 name: Build firmware
-# v0.12 ST7789; web flasher updated for ESP32-P4 rev v3.2
+# v0.12.1: fix ST7789 horizontal mirror and row offset
 on:
   workflow_dispatch:
   push:
@@ -7,6 +7,8 @@ on:
     paths:
       - '.github/workflows/build-firmware.yml'
       - 'docs/**'
+      - 'RemotePanel/**'
+      - 'Shared/**'
 permissions:
   contents: read
 concurrency:

@@ -3,7 +3,19 @@
 #include "BoardProfile.h"
 #include <SPI.h>
 #include <Adafruit_ST7789.h>
-Adafruit_ST7789 tft(&SPI,TFT_CS,TFT_DC,TFT_RST);
+// This 240x240 module exposes rows 0..239 in the observed MY orientation.
+// Adafruit's generic 240x240 profile otherwise starts at row 80 and mirrors X.
+class MmsST7789 : public Adafruit_ST7789 {
+public:
+ MmsST7789():Adafruit_ST7789(&SPI,TFT_CS,TFT_DC,TFT_RST){}
+ void setPanelOrientation(){
+  setColRowStart(0,0);
+  setRotation(0); // update GFX dimensions and cached address offsets
+  uint8_t madctl=ST77XX_MADCTL_MY | ST77XX_MADCTL_RGB; // retain Y, remove X mirror
+  sendCommand(ST77XX_MADCTL,&madctl,1);
+ }
+};
+MmsST7789 tft;
 GFXcanvas16 lcdFrame(240,240);
 static bool tftDirty=true;
 static uint32_t previousSignature=0;
