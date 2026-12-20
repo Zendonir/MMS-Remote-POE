@@ -58,9 +58,17 @@ A und B sind die zwei Quadraturkontakte, C ist der gemeinsame Kontakt (Datenblat
 
 FAST / MANUAL Schließer, AIR rastender Schließer, je GPIO nach GND. Interner Pull-up. WT32: OLED SH1106 I2C Adresse 0x3C, 128x64, 3,3 V. P4: ST7789 SPI 240x240, alle Displayleitungen rechts. *BL nur direkt an 3V3, wenn Modul für direkte Versorgung ausgelegt ist. Keine Versorgung über GPIO.
 
-## Gateway unverändert
+## Gateway WT32-ETH01 – Direktmontage Pegelwandler ab v0.12.2
 
-WT32 Gateway, separate stabile 5-V-Versorgung. PUMP-I2C: 5V an HV, 3V3 WT32 an LV, GND gemeinsam, SDA HV1/LV1 zu GPIO32, SCL HV2/LV2 zu GPIO33. Kein 5V direkt an ESP32. Keine IO14-GND-Brücke nötig. Pumpenlasten bei Erstprüfung getrennt lassen.
+| Gateway (Funktionsleiste, nicht Programmierleiste) | Pegelwandler | PumpBoard |
+|---|---|---|
+| RXD / GPIO5 | LV4 ↔ HV4 | SCL / A5 |
+| TXD / GPIO17 | LV3 ↔ HV3 | SDA / A4 |
+| GND | GND | GND |
+| 3V3 | LV | – |
+| – | HV | 5V des PumpBoards |
+
+I²C 100 kHz. GPIO5 ist ein Strapping-Pin: vor Reset muss er durch einen passenden I²C-Pull-up auf 3,3 V liegen. Beide Signal-Ruhepegel prüfen, vor dem Löten tatsächliche Reihenfolge und Orientierung kontrollieren. WT32 separat passend versorgen, keine fremden 5-V-Versorgungen parallel verbinden. Kein 5V direkt an ESP32. Keine IO14-GND-Brücke nötig. Pumpenlasten bei Erstprüfung getrennt lassen. Bei alten Gateway-Firmwares bis v0.12.1 gilt noch GPIO32/33; das WT32-RemotePanel bleibt unverändert.
 
 ## PUMP Board AVR (bisherige rekonstruierte Belegung, vor Lastanschluss prüfen)
 

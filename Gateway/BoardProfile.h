@@ -6,7 +6,9 @@ constexpr uint8_t PIN_SDA=7,PIN_SCL=8,FLOW_PIN=16,SPIT_PIN=17,FAST_PIN=14,AIR_PI
 constexpr char BOARD_PROFILE[]="Waveshare ESP32-P4-POE-ETH";
 constexpr bool HAS_WIFI_AP=false;
 #elif CONFIG_IDF_TARGET_ESP32
-constexpr uint8_t PIN_SDA=32,PIN_SCL=33,FLOW_PIN=36,SPIT_PIN=39,FAST_PIN=14,AIR_PIN=4,MANUAL_PIN=17;
+// Direct-mount I2C level shifter: TXD2/IO17 -> LV3, RXD2/IO5 -> LV4.
+// GPIO5 is a strapping pin; I2C pull-up must hold it high at reset.
+constexpr uint8_t PIN_SDA=17,PIN_SCL=5;
 constexpr char BOARD_PROFILE[]="WT32-ETH01";
 constexpr bool HAS_WIFI_AP=true;
 #else

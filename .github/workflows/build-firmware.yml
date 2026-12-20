@@ -1,5 +1,5 @@
 name: Build firmware
-# v0.12.1: fix ST7789 horizontal mirror and row offset
+# v0.12.2: direct-mounted WT32 gateway I2C level shifter
 on:
   workflow_dispatch:
   push:
@@ -8,6 +8,8 @@ on:
       - '.github/workflows/build-firmware.yml'
       - 'docs/**'
       - 'RemotePanel/**'
+      - 'Gateway/**'
+      - 'PumpController/**'
       - 'Shared/**'
 permissions:
   contents: read
