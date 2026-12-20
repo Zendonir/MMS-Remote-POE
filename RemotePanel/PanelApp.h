@@ -19,6 +19,8 @@
 #include "NetDiag.h"
 #include "DebugGate.h"
 #include "EncoderLogic.h"
+#include "InputLog.h"
+#include <esp_timer.h>
 #include "AccessConfig.h"
 #include <atomic>
 #include <freertos/FreeRTOS.h>
@@ -59,6 +61,9 @@ bool pumpLive(uint32_t now){return ethReady()&&haveStatus&&!proto::elapsed(now,l
 bool gatewayLive(uint32_t now){return ethReady()&&(diagnostics.live(now)||pumpLive(now));}
 const char* mode(uint8_t s){switch(s){case proto::IDLE:return "BEREIT";case proto::AIR_ONLY:return "AIR ONLY";case proto::PREAIR:return "VORLUFT";case proto::SPIT:return "SPIT";case proto::NORMAL:return "COOLANT";case proto::FAST_PUMP:return "FAST PUMP";default:return "STOERUNG";}}
 panel::Capture encF,encS;
+panel::InputLog inputLog;
+uint8_t loggedKeys=255,loggedPump=255;
+uint32_t inputLogBoot=0;
 portMUX_TYPE encoderMux=portMUX_INITIALIZER_UNLOCKED;
 panel::Capture readF,readS; // main-loop snapshots, never modified by ISR
 bool encoderInterrupts=false;
@@ -66,25 +71,45 @@ std::atomic<uint32_t> desired{UINT32_MAX};
 std::atomic<bool> encoderReady{false};
 uint32_t changedAt=0;bool valuesDirty=false;
 uint8_t readAB(uint8_t a,uint8_t b){return (digitalRead(a)?2:0)|(digitalRead(b)?1:0);}
-void encoderTask(void*){for(;;){portENTER_CRITICAL(&encoderMux);encF.sample(readAB(FLOW_A,FLOW_B),FLOW_EDGES);encS.sample(readAB(SPIT_A,SPIT_B),SPIT_EDGES);portEXIT_CRITICAL(&encoderMux);vTaskDelay(1);}}
+// Source 1..4: IRQ pin; 5: raw panel switches; 6: reported pump inputs; 7/8: initial or polled AB.
+void logEncoder(panel::Capture& e,uint8_t ab,uint8_t perStep,uint8_t src,bool irq){
+ bool changed=ab!=e.decoder.prev;uint32_t steps=e.steps;e.sample(ab,perStep);
+ if(irq||changed)inputLog.add(uint32_t(esp_timer_get_time()),src,ab,e.decoder.accum,e.steps!=steps);
+}
+void encoderTask(void*){for(;;){portENTER_CRITICAL(&encoderMux);logEncoder(encF,readAB(FLOW_A,FLOW_B),FLOW_EDGES,7,false);logEncoder(encS,readAB(SPIT_A,SPIT_B),SPIT_EDGES,8,false);portEXIT_CRITICAL(&encoderMux);vTaskDelay(1);}}
+void logOtherInputs(uint32_t now){
+ uint8_t keys=(digitalRead(FAST_PIN)==LOW?1:0)|(digitalRead(AIR_PIN)==LOW?2:0)|(digitalRead(MANUAL_PIN)==LOW?4:0);
+#if CONFIG_IDF_TARGET_ESP32P4
+ keys|=(digitalRead(FLOW_SW)==LOW?8:0)|(digitalRead(SPIT_SW)==LOW?16:0);
+#endif
+ // D6 is not independently reported if D7 is active; retain aggregate + D7 and D5.
+ uint8_t pumpInputs=pumpLive(now)?uint8_t(8|((status.flags&proto::COOLANT)?1:0)|((status.aux&proto::AUX_LOCAL_FAST)?2:0)|((status.aux&proto::AUX_LOCAL_AIR)?4:0)):0;
+ if(keys!=loggedKeys||pumpInputs!=loggedPump){
+  portENTER_CRITICAL(&encoderMux);
+  if(keys!=loggedKeys){inputLog.add(uint32_t(esp_timer_get_time()),5,keys);loggedKeys=keys;}
+  if(pumpInputs!=loggedPump){inputLog.add(uint32_t(esp_timer_get_time()),6,pumpInputs);loggedPump=pumpInputs;}
+  portEXIT_CRITICAL(&encoderMux);
+ }
+}
 #if CONFIG_IDF_TARGET_ESP32P4
 // Native non-IRAM GPIO interrupt service: any edge on either channel.
 // No I/O, allocation, or NVS operations in the handlers.
-void flowEdge(void*){portENTER_CRITICAL_ISR(&encoderMux);encF.sample((gpio_get_level(gpio_num_t(FLOW_A))?2:0)|(gpio_get_level(gpio_num_t(FLOW_B))?1:0),FLOW_EDGES);portEXIT_CRITICAL_ISR(&encoderMux);}
-void spitEdge(void*){portENTER_CRITICAL_ISR(&encoderMux);encS.sample((gpio_get_level(gpio_num_t(SPIT_A))?2:0)|(gpio_get_level(gpio_num_t(SPIT_B))?1:0),SPIT_EDGES);portEXIT_CRITICAL_ISR(&encoderMux);}
+void flowEdge(void* channel){portENTER_CRITICAL_ISR(&encoderMux);logEncoder(encF,(gpio_get_level(gpio_num_t(FLOW_A))?2:0)|(gpio_get_level(gpio_num_t(FLOW_B))?1:0),FLOW_EDGES,channel?2:1,true);portEXIT_CRITICAL_ISR(&encoderMux);}
+void spitEdge(void* channel){portENTER_CRITICAL_ISR(&encoderMux);logEncoder(encS,(gpio_get_level(gpio_num_t(SPIT_A))?2:0)|(gpio_get_level(gpio_num_t(SPIT_B))?1:0),SPIT_EDGES,channel?4:3,true);portEXIT_CRITICAL_ISR(&encoderMux);}
 bool startEncoderInterrupts(){
  // If another service is present, do not assume its IRAM configuration.
  if(gpio_install_isr_service(0)!=ESP_OK)return false;
  const gpio_num_t pins[]={gpio_num_t(FLOW_A),gpio_num_t(FLOW_B),gpio_num_t(SPIT_A),gpio_num_t(SPIT_B)};
  unsigned attached=0;
- for(unsigned i=0;i<4;i++){if(gpio_set_intr_type(pins[i],GPIO_INTR_ANYEDGE)!=ESP_OK||gpio_isr_handler_add(pins[i],i<2?flowEdge:spitEdge,nullptr)!=ESP_OK)break;++attached;}
+ for(unsigned i=0;i<4;i++){if(gpio_set_intr_type(pins[i],GPIO_INTR_ANYEDGE)!=ESP_OK||gpio_isr_handler_add(pins[i],i<2?flowEdge:spitEdge,reinterpret_cast<void*>(uintptr_t(i&1)))!=ESP_OK)break;++attached;}
  if(attached==4)return true;
  for(unsigned i=0;i<attached;i++)gpio_isr_handler_remove(pins[i]);
  gpio_uninstall_isr_service();return false;
 }
 #endif
 bool startEncoders(){
- encF.begin(readAB(FLOW_A,FLOW_B));encS.begin(readAB(SPIT_A,SPIT_B));
+ inputLogBoot=esp_random();encF.begin(readAB(FLOW_A,FLOW_B));encS.begin(readAB(SPIT_A,SPIT_B));
+ inputLog.add(uint32_t(esp_timer_get_time()),7,encF.decoder.prev);inputLog.add(uint32_t(esp_timer_get_time()),8,encS.decoder.prev);
 #if CONFIG_IDF_TARGET_ESP32P4
  encoderInterrupts=startEncoderInterrupts();if(encoderInterrupts)return true;
  // Preserve basic operation, but expose degraded sampling in diagnostics.
@@ -287,7 +312,7 @@ void loop(){
  applyPendingSettings();
  if(proto::elapsed(now,lastSample,20)){lastSample=now;sampleNow();}
  pollDebug(now);
- now=millis();publish(now);
+ now=millis();logOtherInputs(now);publish(now);
  if(!ethReady()||!encoderReady.load()){if(connected)drop();draw(now);delay(5);return;}
  if(!connected){if(proto::elapsed(now,attempt,500)){attempt=now;if(diagnostics.live(now)&&client.connect(diagnostics.peerIP(),proto::PORT,100)){connected=true;++connectCount;test.reset();client.setNoDelay(true);session=esp_random();if(!session)session=1;seq=0;waiting=false;used=0;manual.reset();lastSent=now-proto::PERIOD;lastReply=now;}}draw(now);delay(2);return;}
  if(!diagnostics.live(now)||client.remoteIP()!=diagnostics.peerIP()||!client.connected()||proto::elapsed(now,lastReply,proto::TIMEOUT)){drop();draw(now);return;}

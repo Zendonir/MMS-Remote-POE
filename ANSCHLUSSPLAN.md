@@ -79,3 +79,5 @@ Die Flankenanzahl pro Rastschritt ist in `RemotePanel/BoardProfile.h` unabhängi
 Ab v0.12.3: D7 startet normale Kühlung mit FLOW/SPIT-Sollwerten, nicht FAST PUMP. AIR ONLY und COOLANT MANUAL am Panel sind rastend; nach Verbindungsverlust erst beide ausschalten und FAST loslassen. Die manuelle Zeitbegrenzung bleibt konfigurierbar. Drehgeberdiagnose zeigt AB und Flankenzähler.
 
 Ab v0.12.4 erfasst P4 beide Encoder über GPIO-Flankeninterrupts; bei fehlgeschlagener ISR-Initialisierung wird POLL angezeigt. Die Panel-Webdiagnose zählt A und B getrennt, gültige Schritte und ungültige Doppelsprünge. GPIO-Belegung unverändert. WT32 bleibt bei Polling.
+
+Ab v0.12.5: Panel-Webdiagnose → Eingangslog starten, Eingänge einzeln betätigen, Log stoppen und TXT herunterladen/kopieren. Erfasst IRQ-Pin, AB-Pegel, Quadratur-Akkumulator und Schritt, Panel-Schalter sowie gemeldete PumpBoard-Eingänge. D6 ist bei aktivem D7 nicht separat aus dem bestehenden Protokoll erkennbar. Panel-Puffer 128 Ereignisse; Browser markiert Überläufe. Keine Steuerbefehle durch Logfunktionen.
