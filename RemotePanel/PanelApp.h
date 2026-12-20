@@ -59,11 +59,12 @@ bool gatewayLive(uint32_t now){return ethReady()&&(diagnostics.live(now)||pumpLi
 const char* mode(uint8_t s){switch(s){case proto::IDLE:return "BEREIT";case proto::AIR_ONLY:return "AIR ONLY";case proto::PREAIR:return "VORLUFT";case proto::SPIT:return "SPIT";case proto::NORMAL:return "COOLANT";case proto::FAST_PUMP:return "FAST PUMP";default:return "STOERUNG";}}
 panel::Encoder encF,encS;
 std::atomic<int32_t> deltaF{0},deltaS{0};
+std::atomic<uint32_t> edgesF{0},edgesS{0};
 std::atomic<uint32_t> desired{UINT32_MAX};
 std::atomic<bool> encoderReady{false};
 uint32_t changedAt=0;bool valuesDirty=false;
 uint8_t readAB(uint8_t a,uint8_t b){return (digitalRead(a)?2:0)|(digitalRead(b)?1:0);}
-void encoderTask(void*){for(;;){deltaF.fetch_add(encF.sample(readAB(FLOW_A,FLOW_B),FLOW_EDGES));deltaS.fetch_add(encS.sample(readAB(SPIT_A,SPIT_B),SPIT_EDGES));vTaskDelay(1);}}
+void encoderTask(void*){for(;;){uint8_t f=readAB(FLOW_A,FLOW_B),s=readAB(SPIT_A,SPIT_B);if(f!=encF.prev)edgesF.fetch_add(1);if(s!=encS.prev)edgesS.fetch_add(1);deltaF.fetch_add(encF.sample(f,FLOW_EDGES));deltaS.fetch_add(encS.sample(s,SPIT_EDGES));vTaskDelay(1);}}
 void loadSettings(){Preferences n;if(!n.begin("panel08",true))return;cfg.fstep=n.getUShort("fstep",10);cfg.sstep=n.getUShort("sstep",10);cfg.frev=n.getBool("frev",false);cfg.srev=n.getBool("srev",false);cfg.contrast=n.getUChar("contrast",207);cfg.manualMinutes=n.getUShort("manualMin",10);uint32_t vals=n.getUInt("values",0);n.end();flow=uint16_t(vals>>16);spit=uint16_t(vals);if(flow>1000)flow=0;if(spit>1000)spit=0;if(cfg.fstep<1||cfg.fstep>100)cfg.fstep=10;if(cfg.sstep<1||cfg.sstep>100)cfg.sstep=10;if(cfg.manualMinutes>60)cfg.manualMinutes=10;}
 bool saveSettings(const Settings& s){Preferences n;if(!n.begin("panel08",false))return false;bool ok=true;ok &= n.putUShort("fstep",s.fstep)==2;ok &= n.putUShort("sstep",s.sstep)==2;ok &= n.putBool("frev",s.frev)==1;ok &= n.putBool("srev",s.srev)==1;ok &= n.putUChar("contrast",s.contrast)==1;ok &= n.putUShort("manualMin",s.manualMinutes)==2;n.end();return ok;}
 void setContrast(){
@@ -79,14 +80,14 @@ void sampleNow(){uint16_t oldF=flow,oldS=spit;uint32_t v=desired.exchange(UINT32
  flowPressed=fp;spitPressed=sp;
  if(flowFine)fs=1;if(spitFine)ss=1;
 #endif
- flow=panel::adjust(flow,deltaF.exchange(0),fs,cfg.frev);spit=panel::adjust(spit,deltaS.exchange(0),ss,cfg.srev);rawFlow=readAB(FLOW_A,FLOW_B);rawSpit=readAB(SPIT_A,SPIT_B);uint32_t now=millis();if(webActive&&webRun&&test.action&&(v!=UINT32_MAX||oldF!=flow||oldS!=spit)){test.flow=flow;test.spit=spit;}if(oldF!=flow||oldS!=spit){changedAt=now;valuesDirty=true;}if(valuesDirty&&proto::elapsed(now,changedAt,1500)){Preferences n;if(n.begin("panel08",false)){if(n.putUInt("values",(uint32_t(flow)<<16)|spit)==4)valuesDirty=false;n.end();}changedAt=now;}}
+ flow=panel::adjustUseful(flow,deltaF.exchange(0),fs,cfg.frev,18);spit=panel::adjustUseful(spit,deltaS.exchange(0),ss,cfg.srev,126);rawFlow=readAB(FLOW_A,FLOW_B);rawSpit=readAB(SPIT_A,SPIT_B);uint32_t now=millis();if(webActive&&webRun&&test.action&&(v!=UINT32_MAX||oldF!=flow||oldS!=spit)){test.flow=flow;test.spit=spit;}if(oldF!=flow||oldS!=spit){changedAt=now;valuesDirty=true;}if(valuesDirty&&proto::elapsed(now,changedAt,1500)){Preferences n;if(n.begin("panel08",false)){if(n.putUInt("values",(uint32_t(flow)<<16)|spit)==4)valuesDirty=false;n.end();}changedAt=now;}}
 #if CONFIG_IDF_TARGET_ESP32P4
 void formatTenths(char* buf,size_t n,uint16_t v){snprintf(buf,n,"%u.%u",unsigned(v/10),unsigned(v%10));}
 void draw(uint32_t now){
  if(!displayOK||!proto::elapsed(now,lastDraw,150))return;lastDraw=now;
  bool net=ethReady(),gw=gatewayLive(now),live=pumpLive(now);
  if(screenActive){if(tftDirty||!signatureValid||previousSignature!=0xffffffffUL){lcdTest();previousSignature=0xffffffffUL;signatureValid=true;tftDirty=false;}return;}
- uint16_t f=live?status.v1:pump::flow10(flow),s=(pump::spitMs(spit)+50)/100;
+ uint16_t f=pump::flow10(flow),s=(pump::spitMs(spit)+50)/100;
  char a[12],b[12],footer[40];formatTenths(a,sizeof a,f);formatTenths(b,sizeof b,s);
  const char* text="BEREIT";uint16_t color=LCD_MUTED;
  if(webActive){text=test.action?mode(status.state):"WEB STARTET";color=LCD_CYAN;}
@@ -98,17 +99,17 @@ void draw(uint32_t now){
  else if(status.state==proto::NORMAL){text=(status.flags&proto::MANUAL_ACTIVE)?"KUEHLUNG MANUELL":"KUEHLUNG AKTIV";color=LCD_GREEN;}
  else if(status.state==proto::FAST_PUMP||status.state==proto::AIR_ONLY||status.state==proto::PREAIR){text=mode(status.state);color=LCD_YELLOW;}
  else if(!(status.flags&proto::ARMED))text="COOLANT AUS/EIN";
- else if(!(status.flags&proto::MANUAL_READY)||!manual.ready)text="TASTER LOESEN";
+ else if(!(status.flags&proto::MANUAL_READY)||!manual.ready)text="BEDIENUNG AUS";
  else {text=mode(status.state);color=LCD_GREEN;}
  bool ap=gw&&diagnostics.remote.ap;
  uint32_t sig=2166136261UL;auto mix=[&](uint32_t x){sig=(sig^x)*16777619UL;};
- mix(f);mix(s);mix(net);mix(gw);mix(live);mix(ap);mix(flowFine);mix(spitFine);mix(color);mix(webActive.load());mix(digitalRead(FAST_PIN));mix(digitalRead(AIR_PIN));for(const char* c=text;*c;c++)mix(uint8_t(*c));
+ mix(f);mix(s);mix(flow);mix(spit);mix(net);mix(gw);mix(live);mix(ap);mix(flowFine);mix(spitFine);mix(color);mix(webActive.load());mix(digitalRead(FAST_PIN));mix(digitalRead(AIR_PIN));for(const char* c=text;*c;c++)mix(uint8_t(*c));
  if(!tftDirty&&signatureValid&&sig==previousSignature)return;
  lcdBeginFrame();lcdBadge(3,"ETH",net);lcdBadge(63,"GW",gw);lcdBadge(123,"PMP",live);lcdBadge(183,"AP",ap);
  lcdFrame.fillRoundRect(5,43,112,101,7,LCD_CARD);lcdFrame.fillRoundRect(123,43,112,101,7,LCD_CARD);
  lcdText(5,112,53,flowFine?"FLOW *":"FLOW",2,LCD_CYAN);lcdText(123,112,53,spitFine?"SPIT *":"SPIT",2,LCD_YELLOW);
  lcdText(5,112,85,a,strlen(a)>5?2:3,LCD_CYAN);lcdText(123,112,85,b,strlen(b)>5?2:3,LCD_YELLOW);
- lcdText(5,112,124,"ml/h SOLL",1,LCD_MUTED);lcdText(123,112,124,"Sekunden",1,LCD_MUTED);
+ char flabel[24],slabel[24];snprintf(flabel,sizeof flabel,"ml/h | %u.%u%%",unsigned(flow/10),unsigned(flow%10));snprintf(slabel,sizeof slabel,"s | %u.%u%%",unsigned(spit/10),unsigned(spit%10));lcdText(5,112,124,flabel,1,LCD_MUTED);lcdText(123,112,124,slabel,1,LCD_MUTED);
  lcdFrame.fillRoundRect(5,153,230,38,7,LCD_CARD);lcdText(5,230,166,text,strlen(text)>18?1:2,color);
  lcdText(5,112,201,"FAST PUMP",1,digitalRead(FAST_PIN)==LOW?LCD_YELLOW:LCD_MUTED);
  lcdText(123,112,201,"AIR ONLY",1,digitalRead(AIR_PIN)==LOW?LCD_YELLOW:LCD_MUTED);
@@ -134,7 +135,7 @@ void draw(uint32_t now){
 #else
  centered(0,63,14,"FLOW");centered(65,63,14,"SPIT");
 #endif
- char a[10],b[10],footer[22];formatTenths(a,sizeof a,live?status.v1:pump::flow10(flow));
+ char a[10],b[10],footer[22];formatTenths(a,sizeof a,pump::flow10(flow));
  formatTenths(b,sizeof b,(pump::spitMs(spit)+50)/100);
  centered(0,63,25,a,2);centered(65,63,25,b,2);centered(0,63,43,"ml/h SOLL");centered(65,63,43,"Sekunden");
  const char* text="BEREIT";
@@ -146,7 +147,7 @@ void draw(uint32_t now){
  else if(status.state==proto::NORMAL)text=(status.flags&proto::MANUAL_ACTIVE)?"KUEHLUNG MANUELL":"KUEHLUNG AKTIV";
  else if(status.state==proto::AIR_ONLY)text="AIR ONLY";
  else if(!(status.flags&proto::ARMED))text="COOLANT AUS/EIN";
- else if(!(status.flags&proto::MANUAL_READY)||!manual.ready)text="TASTER LOESEN";
+ else if(!(status.flags&proto::MANUAL_READY)||!manual.ready)text="BEDIENUNG AUS";
  else text=mode(status.state);
  centered(0,128,56,text);oled.display();
 }
@@ -157,7 +158,7 @@ void otaErrorScreen(){if(!displayOK)return;oled.clearDisplay();oled.setTextColor
 // HTTP runs in a separate task: slow clients must not block the pump loop.
 struct Snapshot {
  uint32_t at, pumpAge, gwAge, sent, replies, drops, connects, heap, sessionId;
- uint16_t rawF,rawS,f,s,seqNo; bool eth,gw,pump,tcp,fast,air,key,manualOn,canTest,screen,display,ap;
+ uint32_t edgeF,edgeS;uint16_t rawF,rawS,f,s,seqNo; bool eth,gw,pump,tcp,fast,air,key,manualOn,canTest,screen,display,ap;
  uint8_t testAction; uint32_t testId; proto::Frame frame;netdiag::Stats gwStats;
 };
 portMUX_TYPE stateMux=portMUX_INITIALIZER_UNLOCKED;
@@ -170,7 +171,7 @@ bool localGuard(uint32_t now){return encoderReady.load()&&pumpLive(now)&&!(statu
 bool otherReleased(){return digitalRead(FAST_PIN)==HIGH&&digitalRead(AIR_PIN)==HIGH;}
 void publish(uint32_t now){
  static uint32_t last=0;if(!proto::elapsed(now,last,75))return;last=now;
- Snapshot v{};v.at=now;v.eth=ethReady();v.gw=gatewayLive(now);v.pump=pumpLive(now);v.tcp=connected;v.pumpAge=haveStatus?uint32_t(now-lastReply):UINT32_MAX;v.gwAge=diagnostics.age(now);v.rawF=rawFlow;v.rawS=rawSpit;v.f=flow;v.s=spit;v.fast=digitalRead(FAST_PIN)==LOW;v.air=digitalRead(AIR_PIN)==LOW;v.key=digitalRead(MANUAL_PIN)==LOW;v.manualOn=manual.active;v.canTest=!webActive&&!(status.aux&proto::AUX_WEB_COMMAND)&&localGuard(now)&&!manual.active&&status.state==proto::IDLE&&!(status.flags&(proto::AIR_OUT|proto::LIQ_OUT|proto::MANUAL_ACTIVE));v.screen=screenActive;v.display=displayOK;v.testAction=test.action;v.testId=test.id;v.frame=status;v.gwStats=diagnostics.remote;v.ap=v.gw&&diagnostics.remote.ap;v.sent=sentCount;v.replies=replyCount;v.drops=dropCount;v.connects=connectCount;v.heap=ESP.getFreeHeap();v.sessionId=session;v.seqNo=seq;
+ Snapshot v{};v.at=now;v.eth=ethReady();v.gw=gatewayLive(now);v.pump=pumpLive(now);v.tcp=connected;v.pumpAge=haveStatus?uint32_t(now-lastReply):UINT32_MAX;v.gwAge=diagnostics.age(now);v.rawF=rawFlow;v.rawS=rawSpit;v.edgeF=edgesF.load();v.edgeS=edgesS.load();v.f=flow;v.s=spit;v.fast=digitalRead(FAST_PIN)==LOW;v.air=digitalRead(AIR_PIN)==LOW;v.key=digitalRead(MANUAL_PIN)==LOW;v.manualOn=manual.active;v.canTest=!webActive&&!(status.aux&proto::AUX_WEB_COMMAND)&&localGuard(now)&&!manual.active&&status.state==proto::IDLE&&!(status.flags&(proto::AIR_OUT|proto::LIQ_OUT|proto::MANUAL_ACTIVE));v.screen=screenActive;v.display=displayOK;v.testAction=test.action;v.testId=test.id;v.frame=status;v.gwStats=diagnostics.remote;v.ap=v.gw&&diagnostics.remote.ap;v.sent=sentCount;v.replies=replyCount;v.drops=dropCount;v.connects=connectCount;v.heap=ESP.getFreeHeap();v.sessionId=session;v.seqNo=seq;
  portENTER_CRITICAL(&stateMux);snap=v;portEXIT_CRITICAL(&stateMux);
 }
 Snapshot snapshot(){Snapshot v;portENTER_CRITICAL(&stateMux);v=snap;portEXIT_CRITICAL(&stateMux);if(proto::elapsed(millis(),v.at,500)){v.pump=false;v.gw=false;v.canTest=false;v.ap=false;}return v;}
@@ -248,7 +249,7 @@ void loop(){
   if(!displayOK&&proto::elapsed(t,displayAttempt,10000))initDisplay();
   if(!ethernetStarted&&proto::elapsed(t,ethernetAttempt,10000))initEthernet();
  }
- if(proto::elapsed(t,lastLog,3000)){lastLog=t;char msg[128];snprintf(msg,sizeof msg,"[RUN] DISPLAY=%u ETH=%s IP=%s GW=%u ENC=%u",unsigned(displayOK),ethMode(),ETH.localIP().toString().c_str(),unsigned(gatewayLive(t)),unsigned(encoderReady.load()));bootLog(msg);}
+ if(proto::elapsed(t,lastLog,3000)){lastLog=t;char msg[220];snprintf(msg,sizeof msg,"[RUN] DISPLAY=%u ETH=%s IP=%s GW=%u ENC=%u FLOW=%u AB=%u edges=%lu SPIT=%u AB=%u edges=%lu",unsigned(displayOK),ethMode(),ETH.localIP().toString().c_str(),unsigned(gatewayLive(t)),unsigned(encoderReady.load()),unsigned(flow),unsigned(rawFlow),(unsigned long)edgesF.load(),unsigned(spit),unsigned(rawSpit),(unsigned long)edgesS.load());bootLog(msg);}
  if(pollEthernet(millis()))drop();
  diagnostics.poll(ethReady(),false,millis());
  if(fwRequest.load()){if(!fwAck.load()){drop();screenActive=false;delay(550);otaScreen(0);fwAck.store(true);}static uint8_t prev=255;uint8_t pct=otaProgress.load();if(pct!=prev){otaScreen(pct);prev=pct;}publish(millis());delay(5);return;}

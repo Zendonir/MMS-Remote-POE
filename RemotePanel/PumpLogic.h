@@ -49,6 +49,8 @@ struct Control {
   }
   phase=air?proto::AIR_ONLY:proto::IDLE;o.state=phase;o.air=air;return o;
  }
+ // D6 and D7 are independent normal coolant demands; neither is a FAST override.
+ Result stepCnc(uint32_t now,bool coolant1,bool coolant2,bool localAir){return step(now,coolant1||coolant2,false,localAir);}
  uint16_t activeDuration=0;
  bool testStarted=false,testExpired=false;uint8_t testAction=0;uint32_t testAt=0;
 };

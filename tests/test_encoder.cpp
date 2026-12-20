@@ -8,5 +8,6 @@ int main(){unsigned checks=0;
  Encoder e;e.begin(3);CHECK(e.sample(2)==0);CHECK(e.sample(3)==0);CHECK(e.sample(2)==0);CHECK(e.sample(0)==0);CHECK(e.sample(1)==0);CHECK(e.sample(3)==1);CHECK(e.sample(0)==0);CHECK(e.accum==0);
  CHECK(adjust(0,-1,10,false)==0);CHECK(adjust(999,1,10,false)==1000);CHECK(adjust(500,3,10,false)==530);CHECK(adjust(500,3,10,true)==470);CHECK(adjust(500,INT32_MIN,100,true)==1000);CHECK(adjust(500,INT32_MAX,100,true)==0);
  Encoder half;half.begin(0);CHECK(half.sample(1,2)==0);CHECK(half.sample(3,2)==1);CHECK(half.sample(2,2)==0);CHECK(half.sample(0,2)==1);CHECK(half.sample(1,2)==0);CHECK(half.sample(0,2)==0);
+ CHECK(adjustUseful(0,1,1,false,18)==18);CHECK(adjustUseful(0,1,10,false,126)==126);CHECK(adjustUseful(0,2,10,false,126)==136);CHECK(adjustUseful(126,-1,1,false,126)==0);CHECK(adjustUseful(140,-1,10,false,126)==130);CHECK(adjustUseful(0,-1,10,true,126)==126);CHECK(adjustUseful(999,2,10,false,126)==1000);CHECK(adjustUseful(5,0,10,false,18)==5);
  std::cout<<checks<<" encoder checks passed\n";
 }

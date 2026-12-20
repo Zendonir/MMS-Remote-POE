@@ -56,7 +56,7 @@ GPIO A --------+---- A     B ---------+-------- GPIO B
 
 A und B sind die zwei Quadraturkontakte, C ist der gemeinsame Kontakt (Datenblatt / Durchgang prüfen; bei nackten EC11 oft Mitte). P4: Je ein Tasterkontakt nach GND, der andere an GPIO20 (FLOW) bzw. GPIO21 (SPIT). Druck schaltet zwischen Schrittweite 1 und konfigurierter Schrittweite um; * im Display zeigt Feinmodus. WT32: Tasterkontakte unbenutzt. Kein 5 V an Signale. Vier Pull-ups à 4,7 kΩ an 3,3 V; kurze Leitungen, gemeinsame Masse. Bei einem Modul mit integrierten Pull-ups sicherstellen, dass diese nur nach 3,3 V gehen. Kein 100-nF-Kondensator pauschal nötig; Entprellung durch Graycode-Auswertung; bei Störungen Leitungsführung überprüfen. Optional kleine Filterkondensatoren erst nach Signalprüfung. Wenn Drehung falsch herum: A/B tauschen oder in Einstellungen invertieren.
 
-FAST / MANUAL Schließer, AIR rastender Schließer, je GPIO nach GND. Interner Pull-up. WT32: OLED SH1106 I2C Adresse 0x3C, 128x64, 3,3 V. P4: ST7789 SPI 240x240, alle Displayleitungen rechts. *BL nur direkt an 3V3, wenn Modul für direkte Versorgung ausgelegt ist. Keine Versorgung über GPIO.
+FAST = Taster (Schließer), AIR und COOLANT MANUAL = rastende Schalter (Schließer), je GPIO nach GND. Interner Pull-up. WT32: OLED SH1106 I2C Adresse 0x3C, 128x64, 3,3 V. P4: ST7789 SPI 240x240, alle Displayleitungen rechts. *BL nur direkt an 3V3, wenn Modul für direkte Versorgung ausgelegt ist. Keine Versorgung über GPIO.
 
 ## Gateway WT32-ETH01 – Direktmontage Pegelwandler ab v0.12.2
 
@@ -72,6 +72,8 @@ I²C 100 kHz. GPIO5 ist ein Strapping-Pin: vor Reset muss er durch einen passend
 
 ## PUMP Board AVR (bisherige rekonstruierte Belegung, vor Lastanschluss prüfen)
 
-D2 DIR low, D3 STEP, D4 EN low, D5 AIR Eingang low, D6 COOLANT Eingang low, D7 FAST Eingang low, D8 Luftrelais high, D9 Flüssigkeitsrelais high, D12 LED high. SDA/SCL A4/A5. Pinmapping ist aus der Originalfirmware rekonstruiert, keine elektrische Abnahme. Eingangssignale über vorhandene Originalschaltung führen; keine Fremdspannung direkt an den AVR.
+D2 DIR low, D3 STEP, D4 EN low, D5 AIR Eingang low, D6 COOLANT Eingang low, D7 zweiter COOLANT Eingang low (ehemals FAST; D6 und D7 ODER-verknüpft), D8 Luftrelais high, D9 Flüssigkeitsrelais high, D12 LED high. SDA/SCL A4/A5. Pinmapping ist aus der Originalfirmware rekonstruiert, keine elektrische Abnahme. Eingangssignale über vorhandene Originalschaltung führen; keine Fremdspannung direkt an den AVR.
 
-Die Flankenanzahl pro Rastschritt ist in `RemotePanel/BoardProfile.h` unabhängig je Encoder einstellbar (2 oder 4, Standard 4). Kein Potentiometer mehr und keine analoge Stellungsauswertung.
+Die Flankenanzahl pro Rastschritt ist in `RemotePanel/BoardProfile.h` unabhängig je Encoder einstellbar (P4: 2, WT32: 4). Kein Potentiometer mehr und keine analoge Stellungsauswertung.
+
+Ab v0.12.3: D7 startet normale Kühlung mit FLOW/SPIT-Sollwerten, nicht FAST PUMP. AIR ONLY und COOLANT MANUAL am Panel sind rastend; nach Verbindungsverlust erst beide ausschalten und FAST loslassen. Die manuelle Zeitbegrenzung bleibt konfigurierbar. Drehgeberdiagnose zeigt AB und Flankenzähler.

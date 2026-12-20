@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include "Protocol.h"
 namespace panel {
-// Reset on every lost/new session. A held key must first be released.
+// Maintained coolant switch. Reset on every lost/new session; require OFF before rearming.
 struct ManualLatch {
  bool active=false, ready=false, previous=false;
  uint32_t started=0;
@@ -10,8 +10,8 @@ struct ManualLatch {
  void update(uint32_t now,bool permitted,bool rawPressed,bool debouncedPressed,bool allReleased,uint32_t maxMs){
   if(!permitted){reset();return;}
   if(!ready){if(allReleased&&!rawPressed){ready=true;previous=false;}return;}
-  if(debouncedPressed&&!previous){active=!active;started=now;}
-  previous=debouncedPressed;
+  if(!rawPressed){active=false;previous=false;return;}
+  if(debouncedPressed&&!previous){active=true;started=now;previous=true;}
   if(active&&maxMs&&proto::elapsed(now,started,maxMs))active=false;
  }
 };
