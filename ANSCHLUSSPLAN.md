@@ -77,3 +77,5 @@ D2 DIR low, D3 STEP, D4 EN low, D5 AIR Eingang low, D6 COOLANT Eingang low, D7 z
 Die Flankenanzahl pro Rastschritt ist in `RemotePanel/BoardProfile.h` unabhängig je Encoder einstellbar (P4: 2, WT32: 4). Kein Potentiometer mehr und keine analoge Stellungsauswertung.
 
 Ab v0.12.3: D7 startet normale Kühlung mit FLOW/SPIT-Sollwerten, nicht FAST PUMP. AIR ONLY und COOLANT MANUAL am Panel sind rastend; nach Verbindungsverlust erst beide ausschalten und FAST loslassen. Die manuelle Zeitbegrenzung bleibt konfigurierbar. Drehgeberdiagnose zeigt AB und Flankenzähler.
+
+Ab v0.12.4 erfasst P4 beide Encoder über GPIO-Flankeninterrupts; bei fehlgeschlagener ISR-Initialisierung wird POLL angezeigt. Die Panel-Webdiagnose zählt A und B getrennt, gültige Schritte und ungültige Doppelsprünge. GPIO-Belegung unverändert. WT32 bleibt bei Polling.

@@ -6,6 +6,7 @@
 #include <Adafruit_GFX.h>
 #if CONFIG_IDF_TARGET_ESP32P4
 #include "TftDisplay.h"
+#include <driver/gpio.h>
 #else
 #include <Adafruit_SH110X.h>
 #endif
@@ -57,14 +58,40 @@ void drop();
 bool pumpLive(uint32_t now){return ethReady()&&haveStatus&&!proto::elapsed(now,lastReply,proto::TIMEOUT)&&(status.flags&proto::LINK);}
 bool gatewayLive(uint32_t now){return ethReady()&&(diagnostics.live(now)||pumpLive(now));}
 const char* mode(uint8_t s){switch(s){case proto::IDLE:return "BEREIT";case proto::AIR_ONLY:return "AIR ONLY";case proto::PREAIR:return "VORLUFT";case proto::SPIT:return "SPIT";case proto::NORMAL:return "COOLANT";case proto::FAST_PUMP:return "FAST PUMP";default:return "STOERUNG";}}
-panel::Encoder encF,encS;
-std::atomic<int32_t> deltaF{0},deltaS{0};
-std::atomic<uint32_t> edgesF{0},edgesS{0};
+panel::Capture encF,encS;
+portMUX_TYPE encoderMux=portMUX_INITIALIZER_UNLOCKED;
+panel::Capture readF,readS; // main-loop snapshots, never modified by ISR
+bool encoderInterrupts=false;
 std::atomic<uint32_t> desired{UINT32_MAX};
 std::atomic<bool> encoderReady{false};
 uint32_t changedAt=0;bool valuesDirty=false;
 uint8_t readAB(uint8_t a,uint8_t b){return (digitalRead(a)?2:0)|(digitalRead(b)?1:0);}
-void encoderTask(void*){for(;;){uint8_t f=readAB(FLOW_A,FLOW_B),s=readAB(SPIT_A,SPIT_B);if(f!=encF.prev)edgesF.fetch_add(1);if(s!=encS.prev)edgesS.fetch_add(1);deltaF.fetch_add(encF.sample(f,FLOW_EDGES));deltaS.fetch_add(encS.sample(s,SPIT_EDGES));vTaskDelay(1);}}
+void encoderTask(void*){for(;;){portENTER_CRITICAL(&encoderMux);encF.sample(readAB(FLOW_A,FLOW_B),FLOW_EDGES);encS.sample(readAB(SPIT_A,SPIT_B),SPIT_EDGES);portEXIT_CRITICAL(&encoderMux);vTaskDelay(1);}}
+#if CONFIG_IDF_TARGET_ESP32P4
+// Native non-IRAM GPIO interrupt service: any edge on either channel.
+// No I/O, allocation, or NVS operations in the handlers.
+void flowEdge(void*){portENTER_CRITICAL_ISR(&encoderMux);encF.sample((gpio_get_level(gpio_num_t(FLOW_A))?2:0)|(gpio_get_level(gpio_num_t(FLOW_B))?1:0),FLOW_EDGES);portEXIT_CRITICAL_ISR(&encoderMux);}
+void spitEdge(void*){portENTER_CRITICAL_ISR(&encoderMux);encS.sample((gpio_get_level(gpio_num_t(SPIT_A))?2:0)|(gpio_get_level(gpio_num_t(SPIT_B))?1:0),SPIT_EDGES);portEXIT_CRITICAL_ISR(&encoderMux);}
+bool startEncoderInterrupts(){
+ // If another service is present, do not assume its IRAM configuration.
+ if(gpio_install_isr_service(0)!=ESP_OK)return false;
+ const gpio_num_t pins[]={gpio_num_t(FLOW_A),gpio_num_t(FLOW_B),gpio_num_t(SPIT_A),gpio_num_t(SPIT_B)};
+ unsigned attached=0;
+ for(unsigned i=0;i<4;i++){if(gpio_set_intr_type(pins[i],GPIO_INTR_ANYEDGE)!=ESP_OK||gpio_isr_handler_add(pins[i],i<2?flowEdge:spitEdge,nullptr)!=ESP_OK)break;++attached;}
+ if(attached==4)return true;
+ for(unsigned i=0;i<attached;i++)gpio_isr_handler_remove(pins[i]);
+ gpio_uninstall_isr_service();return false;
+}
+#endif
+bool startEncoders(){
+ encF.begin(readAB(FLOW_A,FLOW_B));encS.begin(readAB(SPIT_A,SPIT_B));
+#if CONFIG_IDF_TARGET_ESP32P4
+ encoderInterrupts=startEncoderInterrupts();if(encoderInterrupts)return true;
+ // Preserve basic operation, but expose degraded sampling in diagnostics.
+ encF.begin(readAB(FLOW_A,FLOW_B));encS.begin(readAB(SPIT_A,SPIT_B));
+#endif
+ return xTaskCreate(encoderTask,"encoders",4096,nullptr,3,nullptr)==pdPASS;
+}
 void loadSettings(){Preferences n;if(!n.begin("panel08",true))return;cfg.fstep=n.getUShort("fstep",10);cfg.sstep=n.getUShort("sstep",10);cfg.frev=n.getBool("frev",false);cfg.srev=n.getBool("srev",false);cfg.contrast=n.getUChar("contrast",207);cfg.manualMinutes=n.getUShort("manualMin",10);uint32_t vals=n.getUInt("values",0);n.end();flow=uint16_t(vals>>16);spit=uint16_t(vals);if(flow>1000)flow=0;if(spit>1000)spit=0;if(cfg.fstep<1||cfg.fstep>100)cfg.fstep=10;if(cfg.sstep<1||cfg.sstep>100)cfg.sstep=10;if(cfg.manualMinutes>60)cfg.manualMinutes=10;}
 bool saveSettings(const Settings& s){Preferences n;if(!n.begin("panel08",false))return false;bool ok=true;ok &= n.putUShort("fstep",s.fstep)==2;ok &= n.putUShort("sstep",s.sstep)==2;ok &= n.putBool("frev",s.frev)==1;ok &= n.putBool("srev",s.srev)==1;ok &= n.putUChar("contrast",s.contrast)==1;ok &= n.putUShort("manualMin",s.manualMinutes)==2;n.end();return ok;}
 void setContrast(){
@@ -80,7 +107,8 @@ void sampleNow(){uint16_t oldF=flow,oldS=spit;uint32_t v=desired.exchange(UINT32
  flowPressed=fp;spitPressed=sp;
  if(flowFine)fs=1;if(spitFine)ss=1;
 #endif
- flow=panel::adjustUseful(flow,deltaF.exchange(0),fs,cfg.frev,18);spit=panel::adjustUseful(spit,deltaS.exchange(0),ss,cfg.srev,126);rawFlow=readAB(FLOW_A,FLOW_B);rawSpit=readAB(SPIT_A,SPIT_B);uint32_t now=millis();if(webActive&&webRun&&test.action&&(v!=UINT32_MAX||oldF!=flow||oldS!=spit)){test.flow=flow;test.spit=spit;}if(oldF!=flow||oldS!=spit){changedAt=now;valuesDirty=true;}if(valuesDirty&&proto::elapsed(now,changedAt,1500)){Preferences n;if(n.begin("panel08",false)){if(n.putUInt("values",(uint32_t(flow)<<16)|spit)==4)valuesDirty=false;n.end();}changedAt=now;}}
+ int32_t df,ds;portENTER_CRITICAL(&encoderMux);df=encF.drain();ds=encS.drain();readF=encF;readS=encS;portEXIT_CRITICAL(&encoderMux);
+ flow=panel::adjustUseful(flow,df,fs,cfg.frev,18);spit=panel::adjustUseful(spit,ds,ss,cfg.srev,126);rawFlow=readAB(FLOW_A,FLOW_B);rawSpit=readAB(SPIT_A,SPIT_B);uint32_t now=millis();if(webActive&&webRun&&test.action&&(v!=UINT32_MAX||oldF!=flow||oldS!=spit)){test.flow=flow;test.spit=spit;}if(oldF!=flow||oldS!=spit){changedAt=now;valuesDirty=true;}if(valuesDirty&&proto::elapsed(now,changedAt,1500)){Preferences n;if(n.begin("panel08",false)){if(n.putUInt("values",(uint32_t(flow)<<16)|spit)==4)valuesDirty=false;n.end();}changedAt=now;}}
 #if CONFIG_IDF_TARGET_ESP32P4
 void formatTenths(char* buf,size_t n,uint16_t v){snprintf(buf,n,"%u.%u",unsigned(v/10),unsigned(v%10));}
 void draw(uint32_t now){
@@ -158,7 +186,7 @@ void otaErrorScreen(){if(!displayOK)return;oled.clearDisplay();oled.setTextColor
 // HTTP runs in a separate task: slow clients must not block the pump loop.
 struct Snapshot {
  uint32_t at, pumpAge, gwAge, sent, replies, drops, connects, heap, sessionId;
- uint32_t edgeF,edgeS;uint16_t rawF,rawS,f,s,seqNo; bool eth,gw,pump,tcp,fast,air,key,manualOn,canTest,screen,display,ap;
+ uint32_t edgeF,edgeS,fa,fb,sa,sb,invalidF,invalidS,stepsF,stepsS;bool encIRQ;uint16_t rawF,rawS,f,s,seqNo; bool eth,gw,pump,tcp,fast,air,key,manualOn,canTest,screen,display,ap;
  uint8_t testAction; uint32_t testId; proto::Frame frame;netdiag::Stats gwStats;
 };
 portMUX_TYPE stateMux=portMUX_INITIALIZER_UNLOCKED;
@@ -171,7 +199,7 @@ bool localGuard(uint32_t now){return encoderReady.load()&&pumpLive(now)&&!(statu
 bool otherReleased(){return digitalRead(FAST_PIN)==HIGH&&digitalRead(AIR_PIN)==HIGH;}
 void publish(uint32_t now){
  static uint32_t last=0;if(!proto::elapsed(now,last,75))return;last=now;
- Snapshot v{};v.at=now;v.eth=ethReady();v.gw=gatewayLive(now);v.pump=pumpLive(now);v.tcp=connected;v.pumpAge=haveStatus?uint32_t(now-lastReply):UINT32_MAX;v.gwAge=diagnostics.age(now);v.rawF=rawFlow;v.rawS=rawSpit;v.edgeF=edgesF.load();v.edgeS=edgesS.load();v.f=flow;v.s=spit;v.fast=digitalRead(FAST_PIN)==LOW;v.air=digitalRead(AIR_PIN)==LOW;v.key=digitalRead(MANUAL_PIN)==LOW;v.manualOn=manual.active;v.canTest=!webActive&&!(status.aux&proto::AUX_WEB_COMMAND)&&localGuard(now)&&!manual.active&&status.state==proto::IDLE&&!(status.flags&(proto::AIR_OUT|proto::LIQ_OUT|proto::MANUAL_ACTIVE));v.screen=screenActive;v.display=displayOK;v.testAction=test.action;v.testId=test.id;v.frame=status;v.gwStats=diagnostics.remote;v.ap=v.gw&&diagnostics.remote.ap;v.sent=sentCount;v.replies=replyCount;v.drops=dropCount;v.connects=connectCount;v.heap=ESP.getFreeHeap();v.sessionId=session;v.seqNo=seq;
+ Snapshot v{};v.at=now;v.eth=ethReady();v.gw=gatewayLive(now);v.pump=pumpLive(now);v.tcp=connected;v.pumpAge=haveStatus?uint32_t(now-lastReply):UINT32_MAX;v.gwAge=diagnostics.age(now);v.rawF=rawFlow;v.rawS=rawSpit;v.edgeF=readF.edges;v.edgeS=readS.edges;v.fa=readF.a;v.fb=readF.b;v.sa=readS.a;v.sb=readS.b;v.invalidF=readF.invalid;v.invalidS=readS.invalid;v.stepsF=readF.steps;v.stepsS=readS.steps;v.encIRQ=encoderInterrupts;v.f=flow;v.s=spit;v.fast=digitalRead(FAST_PIN)==LOW;v.air=digitalRead(AIR_PIN)==LOW;v.key=digitalRead(MANUAL_PIN)==LOW;v.manualOn=manual.active;v.canTest=!webActive&&!(status.aux&proto::AUX_WEB_COMMAND)&&localGuard(now)&&!manual.active&&status.state==proto::IDLE&&!(status.flags&(proto::AIR_OUT|proto::LIQ_OUT|proto::MANUAL_ACTIVE));v.screen=screenActive;v.display=displayOK;v.testAction=test.action;v.testId=test.id;v.frame=status;v.gwStats=diagnostics.remote;v.ap=v.gw&&diagnostics.remote.ap;v.sent=sentCount;v.replies=replyCount;v.drops=dropCount;v.connects=connectCount;v.heap=ESP.getFreeHeap();v.sessionId=session;v.seqNo=seq;
  portENTER_CRITICAL(&stateMux);snap=v;portEXIT_CRITICAL(&stateMux);
 }
 Snapshot snapshot(){Snapshot v;portENTER_CRITICAL(&stateMux);v=snap;portEXIT_CRITICAL(&stateMux);if(proto::elapsed(millis(),v.at,500)){v.pump=false;v.gw=false;v.canTest=false;v.ap=false;}return v;}
@@ -240,7 +268,7 @@ void setup(){
  pinMode(FLOW_A,INPUT);pinMode(FLOW_B,INPUT);pinMode(SPIT_A,INPUT);pinMode(SPIT_B,INPUT_PULLUP);
 #endif
  bootLog("[NVS] begin");webActive.store(false);loadSettings();bootLog("[NVS] done");
- bootLog("[ENC] begin");encF.begin(readAB(FLOW_A,FLOW_B));encS.begin(readAB(SPIT_A,SPIT_B));encoderReady.store(xTaskCreate(encoderTask,"encoders",4096,nullptr,3,nullptr)==pdPASS);bootLog(encoderReady.load()?"[ENC] OK":"[ENC] task failed");
+ bootLog("[ENC] begin");encoderReady.store(startEncoders());bootLog(encoderReady.load()?(encoderInterrupts?"[ENC] IRQ OK":"[ENC] POLL OK"):"[ENC] capture failed");
  initDisplay();initEthernet();bootLog("[HTTP] begin");startPortal();bootLog("[READY] loop");
 }
 void loop(){
@@ -249,7 +277,7 @@ void loop(){
   if(!displayOK&&proto::elapsed(t,displayAttempt,10000))initDisplay();
   if(!ethernetStarted&&proto::elapsed(t,ethernetAttempt,10000))initEthernet();
  }
- if(proto::elapsed(t,lastLog,3000)){lastLog=t;char msg[220];snprintf(msg,sizeof msg,"[RUN] DISPLAY=%u ETH=%s IP=%s GW=%u ENC=%u FLOW=%u AB=%u edges=%lu SPIT=%u AB=%u edges=%lu",unsigned(displayOK),ethMode(),ETH.localIP().toString().c_str(),unsigned(gatewayLive(t)),unsigned(encoderReady.load()),unsigned(flow),unsigned(rawFlow),(unsigned long)edgesF.load(),unsigned(spit),unsigned(rawSpit),(unsigned long)edgesS.load());bootLog(msg);}
+ if(proto::elapsed(t,lastLog,3000)){lastLog=t;char msg[220];snprintf(msg,sizeof msg,"[RUN] DISPLAY=%u ETH=%s IP=%s GW=%u ENC=%u %s FLOW=%u AB=%u edges=%lu SPIT=%u AB=%u edges=%lu",unsigned(displayOK),ethMode(),ETH.localIP().toString().c_str(),unsigned(gatewayLive(t)),unsigned(encoderReady.load()),encoderInterrupts?"IRQ":"POLL",unsigned(flow),unsigned(rawFlow),(unsigned long)readF.edges,unsigned(spit),unsigned(rawSpit),(unsigned long)readS.edges);bootLog(msg);}
  if(pollEthernet(millis()))drop();
  diagnostics.poll(ethReady(),false,millis());
  if(fwRequest.load()){if(!fwAck.load()){drop();screenActive=false;delay(550);otaScreen(0);fwAck.store(true);}static uint8_t prev=255;uint8_t pct=otaProgress.load();if(pct!=prev){otaScreen(pct);prev=pct;}publish(millis());delay(5);return;}
